@@ -1,12 +1,13 @@
-// ?fps in the address shows how fast frames are being drawn: a small line of numbers at the left edge.
+// ?fps (or #fps) in the address shows how fast frames are being drawn: a few numbers at the left edge.
 //   frames a second · the longest gap between two frames (ms) · time spent computing and drawing a frame (ms)
 //   · the size of the canvas in pixels (and the quality, when app/pace.js has lowered it)
 //   · how much of the backdrop was repainted per frame
 import { cv } from '../core/canvas.js';
+import { flagOn } from '../core/flags.js';
 import { backdropStats } from '../gfx/backdrop.js';
 import { paceLevel, PACE_STEPS } from '../app/pace.js';
 
-export const fpsOn = /[?&]fps\b/.test(location.search);
+export const fpsOn = flagOn('fps');
 let fpsEl = null;
 let fpsCount = 0;
 let fpsMs = 0;

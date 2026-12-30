@@ -6,8 +6,10 @@
 //    from in here, so after a step the frames are timed again; if they did not get clearly shorter the step is
 //    taken back and nothing more is tried for a while.
 //  - A new world (or the reset button) starts with little on the screen, so the finer picture gets another try.
-//  - ?sharp in the address switches all of this off.
+//  - ?sharp (or #sharp) in the address switches all of this off.
 import { setQUALITY } from '../core/screen.js';
+import { flagOn } from '../core/flags.js';
+import { setCrossings } from '../gfx/crossings.js';
 import { regrain } from './layout.js';
 
 export const PACE_STEPS = [1, 0.75, 0.5];
@@ -91,9 +93,12 @@ export function makePace(apply) {
   };
 }
 
-const paceOff = /[?&]sharp\b/.test(location.search) || (/[?&]debug\b/.test(location.search) && !/[?&]pace\b/.test(location.search));
+// (under ?debug, where tests replay recorded play, it only runs when ?pace asks for it)
+const paceOff = flagOn('sharp') || (flagOn('debug') && !flagOn('pace'));
 const pace = makePace((q) => {
   setQUALITY(q);
+  // a device that is struggling also gives up the repair of line crossings, which nobody will miss
+  setCrossings(q >= 1);
   regrain();
 });
 /** 0 when the picture is as fine as the screen, 1 or 2 when it has been made coarser. */

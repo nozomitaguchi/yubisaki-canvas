@@ -1,5 +1,6 @@
 // Test hook: with ?debug in the address, the replay test can read the state of the simulation.
 import { W, H, DPR, GY, SC, UI_TOP } from './core/screen.js';
+import { flagOn } from './core/flags.js';
 import { clock } from './core/clock.js';
 import { worldId, world, tool, color, seeding } from './core/state.js';
 import { muted, demoQuiet, lastBonk } from './core/audio.js';
@@ -22,8 +23,9 @@ import { backdropStats } from './gfx/backdrop.js';
 import { makePace, paceLevel } from './app/pace.js';
 import { setQUALITY } from './core/screen.js';
 import { regrain } from './app/layout.js';
+import { setCrossings } from './gfx/crossings.js';
 
-if (/[?&]debug\b/.test(location.search)) {
+if (flagOn('debug')) {
   window.__dbg = {
     get E() {
       return E;
@@ -83,6 +85,7 @@ if (/[?&]debug\b/.test(location.search)) {
     paceLevel,
     setQuality(q) {
       setQUALITY(q);
+      setCrossings(q >= 1);
       regrain();
     },
   };

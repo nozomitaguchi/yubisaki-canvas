@@ -5,6 +5,7 @@
 // Opening the page with ?nosprite paints everything directly instead, to compare the two.
 import { ctx, aim } from '../core/canvas.js';
 import { DPR } from '../core/screen.js';
+import { flagOn } from '../core/flags.js';
 
 /** Upper limit for all stored pictures together, in bytes of pixels. */
 const SPRITE_BUDGET = 48 << 20;
@@ -12,7 +13,7 @@ const spriteStore = new Map();
 let spriteBytes = 0;
 let spriteTick = 0;
 let spriteRes = 0;
-export const spritesOff = /[?&]nosprite\b/.test(location.search);
+export const spritesOff = flagOn('nosprite');
 
 /** Pictures are painted finer than the screen so that they stay crisp when turned or placed between pixels. */
 const spriteResFor = () => Math.ceil(DPR * 1.5);

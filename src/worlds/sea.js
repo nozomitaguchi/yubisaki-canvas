@@ -300,7 +300,8 @@ export const seaWorld = {
     gr.addColorStop(0.45, '#78c7dc');
     gr.addColorStop(1, '#2e67ad');
     g.fillStyle = gr;
-    g.fillRect(0, 0, W, GY + 2);
+    // the water reaches down under the lowest dips of the sand's edge (GY + 5), so that no gap is left between them
+    g.fillRect(0, 0, W, GY + 6);
     for (let i = 0; i < 40; i++) {
       g.fillStyle = 'rgba(255,255,255,.07)';
       g.beginPath();

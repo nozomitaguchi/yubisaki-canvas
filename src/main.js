@@ -1,5 +1,6 @@
 // Entry point: boot and the frame loop.
 // Modules load in the order listed here; later ones build on earlier ones.
+import './core/flags.js';
 import './core/canvas.js';
 import './core/screen.js';
 import './core/clock.js';

@@ -13,6 +13,7 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#f3f0f
 /* two layers: #bg holds what rarely changes (background, paint, lines), #cv what moves */
 #bg,#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
 #bg{pointer-events:none}
+#bg[hidden]{display:none}
 #cv{touch-action:none;cursor:crosshair}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 button:focus-visible,label:focus-within{outline:3px solid var(--focus);outline-offset:2px}
