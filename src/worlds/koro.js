@@ -84,6 +84,10 @@ export const koroWorld = {
   penIc: 'pencil',
   penLabel: 'レール',
   phys: { g: 950, drag: 0.02, ground: true },
+  // the cup shows how many marbles went in
+  lineKey: (L) => (L.cup ? L.cup.count | 0 : 0),
+  lineMargin: 44,
+  inkFillsBox: (L) => !!L.cup, // a cup is filled in
   stamps: [
     { id: 'marble', ic: 'marble', label: 'ビーだま' },
     { id: 'bell', ic: 'bell', label: 'ベル' },

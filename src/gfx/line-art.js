@@ -71,9 +71,14 @@ export function decoPts(L) {
   o.len = L.len;
   return (L.deco = o);
 }
+/** True when the line carries a moving decoration (the ones drawPower draws). */
+export function hasPowerDeco(L) {
+  const pw = L.power;
+  return !(pw === 'normal' || pw === 'flower' || world.id === 'ride' || L.pts.length < 2);
+}
 export function drawPower(L, a) {
   const pw = L.power;
-  if (pw === 'normal' || pw === 'flower' || world.id === 'ride' || L.pts.length < 2) return;
+  if (!hasPowerDeco(L)) return;
   ctx.save();
   ctx.globalAlpha = a;
   ctx.lineCap = 'round';

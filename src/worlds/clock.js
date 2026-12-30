@@ -209,6 +209,8 @@ export const clockWorld = {
   penIc: 'pencil',
   penLabel: 'せん',
   phys: LAND,
+  // the sky follows the time on the clock
+  baseKey: () => clk.t,
   noBubbles: true,
   bare: true,
   defaultTool: 'none',

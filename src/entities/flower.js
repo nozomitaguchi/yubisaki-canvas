@@ -10,13 +10,25 @@ import { petals } from '../sim/particles.js';
 import { rawAt, lineAlpha } from '../sim/lines.js';
 import { wind } from '../sim/physics.js';
 import { E } from '../sim/entities.js';
+import { picture, stepOf, sizeAt } from '../gfx/sprites.js';
 
 /* ---------- garden ---------- */
+const leafKeys = [];
+/** A leaf of length ~1.9·s, drawn from its stalk end at x,y. */
 export function leaf(x, y, ang, s) {
   if (s <= 0.5) return;
+  // leaves of nearly the same size share one picture
+  const i = stepOf(s),
+    sb = sizeAt(i),
+    k = s / sb;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(ang);
+  ctx.scale(k, k);
+  picture(leafKeys[i + 8] || (leafKeys[i + 8] = 'leaf|' + i), -2, -sb * 0.42 - 2, sb * 1.9 + 2, sb * 0.42 + 2, () => paintLeaf(sb));
+  ctx.restore();
+}
+function paintLeaf(s) {
   ctx.fillStyle = '#72c06b';
   ctx.beginPath();
   ctx.ellipse(s * 0.9, 0, s, s * 0.42, 0, 0, TAU);
@@ -27,22 +39,9 @@ export function leaf(x, y, ang, s) {
   ctx.moveTo(0, 0);
   ctx.lineTo(s * 1.7, 0);
   ctx.stroke();
-  ctx.restore();
 }
-function drawBloom(x, y, r, n, kind, c, bloom, rot) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(rot);
-  if (bloom < 0.12) {
-    ctx.fillStyle = '#6fbf6a';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.28, r * 0.4, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-  const s = easeBack((bloom - 0.12) / 0.88);
-  ctx.scale(s, s);
+/** An open flower head of radius r around 0,0. */
+function paintBloom(r, n, kind, c) {
   ctx.strokeStyle = 'rgba(255,255,255,.75)';
   ctx.lineWidth = 1.2;
   if (kind === 'tulip') {
@@ -88,6 +87,34 @@ function drawBloom(x, y, r, n, kind, c, bloom, rot) {
       }
     }
   }
+}
+/** The head of flower fl at x,y. */
+function drawBloom(fl, x, y, rot) {
+  const r = fl.r,
+    bloom = fl.bloom;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  if (bloom < 0.12) {
+    ctx.fillStyle = '#6fbf6a';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.28, r * 0.4, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  // an open flower never changes, so it is painted once and stamped from then on;
+  // flowers of the same kind and colour and nearly the same size share one picture
+  if (fl._pc !== fl.color) {
+    fl._pc = fl.color;
+    fl._pi = stepOf(r);
+    fl._pk = `bloom|${fl.kind}|${fl.n}|${fl.color}|${fl._pi}`;
+  }
+  const rb = sizeAt(fl._pi),
+    s = easeBack((bloom - 0.12) / 0.88) * (r / rb),
+    half = rb * 1.32 + 2;
+  ctx.scale(s, s);
+  picture(fl._pk, -half, -half, half, half, () => paintBloom(rb, fl.n, fl.kind, fl.color));
   ctx.restore();
 }
 export class Flower {
@@ -150,7 +177,7 @@ export class Flower {
       leaf(this.x + (hd.x - this.x) * 0.12, GY - this.h * 0.28, -0.5 + hd.sw, ls);
       leaf(this.x + (hd.x - this.x) * 0.3, GY - this.h * 0.52, Math.PI + 0.5 + hd.sw, ls * 0.9);
     }
-    drawBloom(hd.x, hd.y, this.r, this.n, this.kind, this.color, this.bloom, hd.sw + (this.kind === 'tulip' ? 0 : this.ph));
+    drawBloom(this, hd.x, hd.y, hd.sw + (this.kind === 'tulip' ? 0 : this.ph));
     ctx.restore();
   }
   hit(x, y) {

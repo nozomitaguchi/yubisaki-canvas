@@ -8,6 +8,7 @@ import { paintCol } from '../core/state.js';
 import { sfx } from '../core/audio.js';
 import { Fig, renderFig } from '../gfx/fig.js';
 import { FIG } from '../gfx/figures.js';
+import { movingAt } from '../gfx/crossings.js';
 import { addP, say } from '../sim/particles.js';
 import { pointAt, trace } from '../sim/lines.js';
 import { setPlanets } from '../sim/physics.js';
@@ -202,6 +203,8 @@ export const spaceWorld = {
   penIc: 'sparkle',
   penLabel: 'きどう',
   phys: { g: 0, drag: 0.02, ground: false, box: true, planets: true },
+  splashBlend: 'screen',
+  splashAlpha: 0.7,
   stamps: [
     { id: 'planet', ic: 'planet', label: 'わくせい' },
     { id: 'star', ic: 'star', label: 'ほし' },
@@ -252,6 +255,7 @@ export const spaceWorld = {
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.r * 1.6, 0, TAU);
       ctx.fill();
+      movingAt(s.x, s.y, s.r * 1.6); // the twinkle belongs underneath any line that passes over it
     }
     ctx.restore();
     if (Math.random() < 0.004) {

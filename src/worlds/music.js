@@ -69,6 +69,9 @@ export const musicWorld = {
   penIc: 'pencil',
   penLabel: 'がっき',
   phys: { g: 700, drag: 0.02, ground: true },
+  // a string that was just struck vibrates for a moment
+  lineKey: (L) => (clock - (L.vib || -9) < 0.7 ? clock : 0),
+  inkReach: 12, // a plucked string swings sideways
   stamps: [
     { id: 'notes', ic: 'notes', label: 'おとだま' },
     { id: 'machine', ic: 'dropper', label: 'おとマシン' },

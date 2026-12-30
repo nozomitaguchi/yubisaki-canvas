@@ -13,6 +13,7 @@ import { splashR, addSplash } from '../sim/splash.js';
 import { E, capOldest } from '../sim/entities.js';
 import { Prop } from '../entities/prop.js';
 import { sky, puffCloud } from '../gfx/scenery.js';
+import { picture } from '../gfx/sprites.js';
 
 /* ---------- vehicles ---------- */
 function drawCar(x, y, dir, c, kind, sc, t) {
@@ -293,10 +294,15 @@ class Plane {
     }
   }
 }
-function drawTrainCar(x, y, a, c, head) {
+/** One car of a train seen from above, at x,y and turned by a. `key` names its picture (same colour, same kind). */
+function drawTrainCar(x, y, a, c, head, key) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(a);
+  picture(key, -29, -16, 36, 16, () => paintTrainCar(c, head));
+  ctx.restore();
+}
+function paintTrainCar(c, head) {
   ctx.lineJoin = 'round';
   ctx.fillStyle = '#4a4660';
   ctx.fillRect(-25, -2, 5, 4);
@@ -334,7 +340,6 @@ function drawTrainCar(x, y, a, c, head) {
     ctx.arc(26, 4.5, 2.4, 0, TAU);
     ctx.fill();
   }
-  ctx.restore();
 }
 export class Train {
   constructor(L, c) {
@@ -384,11 +389,16 @@ export class Train {
     }
   }
   draw() {
+    if (this._kcol !== this.color) {
+      this._kcol = this.color;
+      this._kc = 'traincar|' + this.color;
+      this._kh = 'trainhead|' + this.color;
+    }
     ctx.save();
     ctx.globalAlpha *= lineAlpha(this.L);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
-      drawTrainCar(c.x, c.y, c.a, this.color, c.head);
+      drawTrainCar(c.x, c.y, c.a, this.color, c.head, c.head ? this._kh : this._kc);
     }
     ctx.restore();
   }

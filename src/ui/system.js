@@ -1,5 +1,5 @@
 // Reset, sound and full-screen buttons.
-import { cv } from '../core/canvas.js';
+import { cv, back } from '../core/canvas.js';
 import { clock } from '../core/clock.js';
 import { worldId } from '../core/state.js';
 import { setMuted, muted, ensureAudio, sfx } from '../core/audio.js';
@@ -13,7 +13,9 @@ function resetWorld() {
   const c = document.createElement('canvas');
   c.width = cv.width;
   c.height = cv.height;
-  c.getContext('2d').drawImage(cv, 0, 0);
+  const g = c.getContext('2d');
+  if (!back.hidden) g.drawImage(back, 0, 0);
+  g.drawImage(cv, 0, 0);
   setSnap(c);
   setSnapAt(clock);
   setMyDrawings([]);

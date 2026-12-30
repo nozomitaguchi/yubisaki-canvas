@@ -10,7 +10,10 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#f3f0f
 *{touch-action:manipulation}
 .worlds{touch-action:pan-x}
 #app{position:fixed;inset:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+/* two layers: #bg holds what rarely changes (background, paint, lines), #cv what moves */
+#bg,#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+#bg{pointer-events:none}
+#cv{touch-action:none;cursor:crosshair}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 button:focus-visible,label:focus-within{outline:3px solid var(--focus);outline-offset:2px}
 

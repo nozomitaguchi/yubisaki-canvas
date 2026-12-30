@@ -45,7 +45,10 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#f3f0f
 *{touch-action:manipulation}
 .worlds{touch-action:pan-x}
 #app{position:fixed;inset:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+/* two layers: #bg holds what rarely changes (background, paint, lines), #cv what moves */
+#bg,#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+#bg{pointer-events:none}
+#cv{touch-action:none;cursor:crosshair}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 button:focus-visible,label:focus-within{outline:3px solid var(--focus);outline-offset:2px}
 
@@ -157,6 +160,7 @@ button:focus-visible,label:focus-within{outline:3px solid var(--focus);outline-o
 </head>
 <body>
 <div id="app">
+  <canvas id="bg" aria-hidden="true"></canvas>
   <canvas id="cv" aria-label="さわって あそべる キャンバス"></canvas>
 
   <header class="top">
@@ -222,10 +226,24 @@ button:focus-visible,label:focus-within{outline:3px solid var(--focus);outline-o
 'use strict';
 
 /* ---- src/core/canvas.js ---- */
-// The two drawing surfaces.
-
+// The drawing surfaces.
+//  #bg  the painted backdrop: background, paint and line ink. Repainted only where something changed.
+//  #cv  everything that moves, redrawn every frame on a transparent canvas on top of it.
 const cv = document.getElementById('cv');
-const ctx = cv.getContext('2d');
+const back = document.getElementById('bg');
+const front = cv.getContext('2d');
+/** The context of the front canvas itself, whatever `ctx` is aimed at. */
+const frontCtx = front;
+const backCtx = back.getContext('2d');
+/** The surface that drawing code is aimed at: the moving layer, or the backdrop while that is being repainted. */
+let ctx = front;
+/** Aims drawing at another surface and returns the one that was in use, so that the caller can put it back. */
+function aim(g) {
+  const prev = ctx;
+  ctx = g || front;
+  return prev;
+}
+// The world's untouched background picture, kept so that any part of the backdrop can be restored from it.
 const bgc = document.createElement('canvas');
 const bg = bgc.getContext('2d');
 
@@ -448,55 +466,174 @@ function setDemoQuiet(v) {
   return (demoQuiet = v);
 }
 
+/* ---- src/gfx/sprites.js ---- */
+// Small pictures painted once and stamped many times.
+// A thing that looks the same from one frame to the next (a flower in bloom, a leaf, a ball) is painted into its own
+// little canvas the first time and then stamped with a single drawImage, turned and scaled as needed.
+// Pictures that have not been used for a while are thrown away when the store grows past its budget.
+// Opening the page with ?nosprite paints everything directly instead, to compare the two.
+
+/** Upper limit for all stored pictures together, in bytes of pixels. */
+const SPRITE_BUDGET = 48 << 20;
+const spriteStore = new Map();
+let spriteBytes = 0;
+let spriteTick = 0;
+let spriteRes = 0;
+const spritesOff = /[?&]nosprite\b/.test(location.search);
+
+/** Pictures are painted finer than the screen so that they stay crisp when turned or placed between pixels. */
+const spriteResFor = () => Math.ceil(DPR * 1.5);
+
+/** Call once per frame. */
+function tickSprites() {
+  spriteTick++;
+  if (spriteRes !== spriteResFor()) {
+    // the screen density changed: everything has to be painted again
+    spriteStore.clear();
+    spriteBytes = 0;
+    spriteRes = spriteResFor();
+  }
+  if (spriteBytes > SPRITE_BUDGET) {
+    const oldestFirst = [...spriteStore.entries()].sort((a, b) => a[1].used - b[1].used);
+    for (const [key, s] of oldestFirst) {
+      if (spriteBytes <= SPRITE_BUDGET * 0.7 || s.used >= spriteTick - 2) break;
+      spriteStore.delete(key);
+      spriteBytes -= s.size;
+    }
+  }
+}
+
+// Sizes are rounded to steps of about 10%, so that things of nearly the same size can share one picture.
+const SIZE_STEP_LOG = Math.log(1.1);
+/** The number of the size step that v falls into. */
+const stepOf = (v) => Math.round(Math.log(v) / SIZE_STEP_LOG);
+/** The size that step i stands for. */
+const sizeAt = (i) => Math.pow(1.1, i);
+
+/**
+ * The picture for `key` (a text, or any object that stands for the thing). `paint()` draws it with the usual drawing
+ * code, which is aimed at the picture meanwhile, and must stay inside the box x0,y0 – x1,y1 (px).
+ */
+function sprite(key, x0, y0, x1, y1, paint) {
+  let s = spriteStore.get(key);
+  if (!s) {
+    if (!spriteRes) spriteRes = spriteResFor();
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil((x1 - x0) * spriteRes));
+    c.height = Math.max(1, Math.ceil((y1 - y0) * spriteRes));
+    const g = c.getContext('2d');
+    g.scale(spriteRes, spriteRes);
+    g.translate(-x0, -y0);
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    const prev = aim(g);
+    try {
+      paint();
+    } finally {
+      aim(prev);
+    }
+    s = { c, x0, y0, w: c.width / spriteRes, h: c.height / spriteRes, size: c.width * c.height * 4, used: spriteTick };
+    spriteStore.set(key, s);
+    spriteBytes += s.size;
+  }
+  s.used = spriteTick;
+  return s;
+}
+
+/** Forgets the picture for `key`. */
+function dropSprite(key) {
+  const s = spriteStore.get(key);
+  if (!s) return;
+  spriteStore.delete(key);
+  spriteBytes -= s.size;
+}
+
+/** Stamps a picture so that its 0,0 lands on x,y (the current transform and alpha apply). */
+function stamp(g, s, x = 0, y = 0) {
+  g.drawImage(s.c, x + s.x0, y + s.y0, s.w, s.h);
+}
+
+/**
+ * Draws what `paint()` draws: from the stored picture for `key`, which is painted on first use.
+ * `paint()` must always draw the same thing for the same key and stay inside the box x0,y0 – x1,y1 (px).
+ * While things are being drawn see-through (something is fading), it paints directly instead: a see-through picture
+ * would hide the places where its shapes overlap, and the fade would look different from before.
+ */
+function picture(key, x0, y0, x1, y1, paint) {
+  if (spritesOff || ctx.globalAlpha < 0.999) paint();
+  else stamp(ctx, sprite(key, x0, y0, x1, y1, paint));
+}
+
 /* ---- src/gfx/fig.js ---- */
 // Line-art figure system: every creature and thing is built from a few strokes.
+// A Fig is a list of shapes. While a figure is being described, the shapes are written down as plain numbers;
+// renderFig then draws them: first a white halo around everything, then each shape's fill and ink line.
+// A figure that keeps being described with exactly the same numbers (a ball, a bead, an animal standing still)
+// is painted once into a picture and stamped from then on.
+
+// kinds of shape, and the steps of a free-form shape
+const F_LINE = 1;
+const F_QUAD = 2;
+const F_CIRC = 3;
+const F_ELL = 4;
+const F_POLY = 5;
+const F_WEDGE = 6;
+const F_SHAPE = 7;
+const STEP_M = 0;
+const STEP_L = 1;
+const STEP_Q = 2;
+const STEP_Z = 3;
 
 class Fig {
   constructor(k) {
-    this.o = [];
     this.k = k;
+    /** Numbers. For each shape: kind, line width, 1 if it has no ink line, then its geometry. */
+    this.n = [];
+    /** Colours. For each shape: fill (or null), ink colour (or null for the figure's own ink). */
+    this.s = [];
   }
-  _p(fill, lw, col, ns) {
-    const p = new Path2D();
-    this.o.push({ p, fill, lw: lw ?? 2.4, col, ns });
-    return p;
+  _p(kind, fill, lw, col, ns) {
+    this.n.push(kind, lw ?? 2.4, ns ? 1 : 0);
+    this.s.push(fill || null, col || null);
+  }
+  _pts(pts) {
+    const k = this.k,
+      n = this.n;
+    n.push(pts.length);
+    for (let i = 0; i < pts.length; i++) n.push(pts[i][0] * k, pts[i][1] * k);
   }
   line(pts, lw, col) {
-    const k = this.k,
-      p = this._p(null, lw, col);
-    pts.forEach((q, i) => (i ? p.lineTo(q[0] * k, q[1] * k) : p.moveTo(q[0] * k, q[1] * k)));
+    this._p(F_LINE, null, lw, col);
+    this._pts(pts);
     return this;
   }
   curve(a, c, b, lw, col) {
-    const k = this.k,
-      p = this._p(null, lw, col);
-    p.moveTo(a[0] * k, a[1] * k);
-    p.quadraticCurveTo(c[0] * k, c[1] * k, b[0] * k, b[1] * k);
+    const k = this.k;
+    this._p(F_QUAD, null, lw, col);
+    this.n.push(a[0] * k, a[1] * k, c[0] * k, c[1] * k, b[0] * k, b[1] * k);
     return this;
   }
   circ(x, y, r, fill, lw, ns) {
-    const k = this.k,
-      p = this._p(fill, lw, null, ns);
-    p.arc(x * k, y * k, Math.max(0.1, r * k), 0, TAU);
+    const k = this.k;
+    this._p(F_CIRC, fill, lw, null, ns);
+    this.n.push(x * k, y * k, Math.max(0.1, r * k));
     return this;
   }
   ell(x, y, rx, ry, rot, fill, lw, ns) {
-    const k = this.k,
-      p = this._p(fill, lw, null, ns);
-    p.ellipse(x * k, y * k, Math.max(0.1, rx * k), Math.max(0.1, ry * k), rot || 0, 0, TAU);
+    const k = this.k;
+    this._p(F_ELL, fill, lw, null, ns);
+    this.n.push(x * k, y * k, Math.max(0.1, rx * k), Math.max(0.1, ry * k), rot || 0, 0, TAU);
     return this;
   }
   poly(pts, fill, lw, ns) {
-    const k = this.k,
-      p = this._p(fill, lw, null, ns);
-    pts.forEach((q, i) => (i ? p.lineTo(q[0] * k, q[1] * k) : p.moveTo(q[0] * k, q[1] * k)));
-    p.closePath();
+    this._p(F_POLY, fill, lw, null, ns);
+    this._pts(pts);
     return this;
   }
   arcE(x, y, rx, ry, rot, a0, a1, lw, col) {
-    const k = this.k,
-      p = this._p(null, lw, col);
-    p.ellipse(x * k, y * k, rx * k, ry * k, rot || 0, a0, a1);
+    const k = this.k;
+    this._p(F_ELL, null, lw, col);
+    this.n.push(x * k, y * k, rx * k, ry * k, rot || 0, a0, a1);
     return this;
   }
   star(x, y, r, ri, n, fill, lw) {
@@ -509,32 +646,292 @@ class Fig {
     return this.poly(pts, fill, lw);
   }
   dot(x, y, r, col) {
-    const k = this.k,
-      p = this._p(col || INK, 0, null, true);
-    p.arc(x * k, y * k, Math.max(0.6, r * k), 0, TAU);
+    const k = this.k;
+    this._p(F_CIRC, col || INK, 0, null, true);
+    this.n.push(x * k, y * k, Math.max(0.6, r * k));
     return this;
   }
   wedge(r, a0, a1, fill) {
-    const k = this.k,
-      p = this._p(fill, 0, null, true);
-    p.moveTo(0, 0);
-    p.arc(0, 0, r * k, a0, a1);
-    p.closePath();
+    this._p(F_WEDGE, fill, 0, null, true);
+    this.n.push(r * this.k, a0, a1);
     return this;
   }
   shape(fill, lw, c, ns) {
     const k = this.k,
-      p = this._p(fill, lw, null, ns);
+      n = this.n;
+    this._p(F_SHAPE, fill, lw, null, ns);
+    const at = n.length;
+    n.push(0);
     for (let i = 0; i < c.length;) {
       const m = c[i++];
-      if (m === 'M') p.moveTo(c[i++] * k, c[i++] * k);
-      else if (m === 'L') p.lineTo(c[i++] * k, c[i++] * k);
-      else if (m === 'Q') p.quadraticCurveTo(c[i++] * k, c[i++] * k, c[i++] * k, c[i++] * k);
-      else if (m === 'Z') p.closePath();
+      if (m === 'M') n.push(STEP_M, c[i++] * k, c[i++] * k);
+      else if (m === 'L') n.push(STEP_L, c[i++] * k, c[i++] * k);
+      else if (m === 'Q') n.push(STEP_Q, c[i++] * k, c[i++] * k, c[i++] * k, c[i++] * k);
+      else if (m === 'Z') n.push(STEP_Z);
     }
+    n[at] = n.length - at - 1;
     return this;
   }
 }
+
+/** Where the shape after the one at n[i] starts. */
+function figNext(n, i) {
+  switch (n[i]) {
+    case F_LINE:
+    case F_POLY:
+      return i + 4 + n[i + 3] * 2;
+    case F_QUAD:
+      return i + 9;
+    case F_CIRC:
+    case F_WEDGE:
+      return i + 6;
+    case F_ELL:
+      return i + 10;
+    default:
+      return i + 4 + n[i + 3];
+  }
+}
+
+/** Makes the shape at n[i] the current path of g. */
+function figPath(g, n, i) {
+  g.beginPath();
+  switch (n[i]) {
+    case F_LINE:
+    case F_POLY: {
+      const c = n[i + 3];
+      let j = i + 4;
+      if (c > 0) {
+        g.moveTo(n[j], n[j + 1]);
+        for (let q = 1; q < c; q++) {
+          j += 2;
+          g.lineTo(n[j], n[j + 1]);
+        }
+      }
+      if (n[i] === F_POLY) g.closePath();
+      break;
+    }
+    case F_QUAD:
+      g.moveTo(n[i + 3], n[i + 4]);
+      g.quadraticCurveTo(n[i + 5], n[i + 6], n[i + 7], n[i + 8]);
+      break;
+    case F_CIRC:
+      g.arc(n[i + 3], n[i + 4], n[i + 5], 0, TAU);
+      break;
+    case F_ELL:
+      g.ellipse(n[i + 3], n[i + 4], n[i + 5], n[i + 6], n[i + 7], n[i + 8], n[i + 9]);
+      break;
+    case F_WEDGE:
+      g.moveTo(0, 0);
+      g.arc(0, 0, n[i + 3], n[i + 4], n[i + 5]);
+      g.closePath();
+      break;
+    default: {
+      const end = i + 4 + n[i + 3];
+      for (let j = i + 4; j < end;) {
+        const m = n[j++];
+        if (m === STEP_M) g.moveTo(n[j++], n[j++]);
+        else if (m === STEP_L) g.lineTo(n[j++], n[j++]);
+        else if (m === STEP_Q) g.quadraticCurveTo(n[j++], n[j++], n[j++], n[j++]);
+        else g.closePath();
+      }
+    }
+  }
+}
+
+/** Draws the figure at 0,0: the halo behind everything first, then each shape's fill and ink line. */
+function figDraw(g, f, halo, ink) {
+  const n = f.n,
+    s = f.s,
+    len = n.length;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = halo;
+  for (let i = 0, q = 0; i < len; i = figNext(n, i), q += 2) {
+    if (n[i + 2] && !s[q]) continue;
+    g.lineWidth = (n[i + 1] || 1.5) + 4.5;
+    figPath(g, n, i);
+    g.stroke();
+  }
+  for (let i = 0, q = 0; i < len; i = figNext(n, i), q += 2) {
+    const fill = s[q],
+      inked = !n[i + 2];
+    if (!fill && !inked) continue;
+    figPath(g, n, i);
+    if (fill) {
+      g.fillStyle = fill;
+      g.fill();
+    }
+    if (inked) {
+      g.strokeStyle = s[q + 1] || ink;
+      g.lineWidth = n[i + 1];
+      g.stroke();
+    }
+  }
+}
+
+/* ---------- pictures of figures that stay the same ---------- */
+/** A figure is kept as a picture once it has been described this many times in a row with the same numbers. */
+const FIG_KEEP_AFTER = 3;
+/** Figures larger than this (px², before the screen's pixel density) are always drawn directly. */
+const FIG_MAX_AREA = 300 * 300;
+const FIG_SLOTS = 4096;
+const figSlotHash = new Int32Array(FIG_SLOTS);
+const figSlotCount = new Int32Array(FIG_SLOTS);
+const figSlotAt = new Int32Array(FIG_SLOTS);
+/** Kept figures by the hash of their description. */
+const figKept = new Map();
+const figColourIds = new Map();
+let figColourSeq = 0;
+let figTick = 1;
+const figF64 = new Float64Array(1);
+const figU32 = new Uint32Array(figF64.buffer);
+
+function figColourId(c) {
+  if (c === null) return 0;
+  let id = figColourIds.get(c);
+  if (id === undefined) {
+    if (figColourIds.size > 4000) figColourIds.clear();
+    figColourIds.set(c, (id = ++figColourSeq));
+  }
+  return id;
+}
+
+/** A 32-bit hash of everything that decides how the figure looks. */
+function figHash(f, halo, ink) {
+  const n = f.n,
+    s = f.s;
+  let h = n.length | 0;
+  for (let i = 0; i < n.length; i++) {
+    figF64[0] = n[i];
+    h = Math.imul(h ^ figU32[0], 0x9e3779b1);
+    h = (h << 13) | (h >>> 19);
+    h = Math.imul(h ^ figU32[1], 0x85ebca6b);
+    h = (h << 15) | (h >>> 17);
+  }
+  for (let i = 0; i < s.length; i++) h = Math.imul(((h << 5) | (h >>> 27)) ^ figColourId(s[i]), 0xc2b2ae35);
+  h = Math.imul(((h << 5) | (h >>> 27)) ^ figColourId(halo), 0xc2b2ae35);
+  h = Math.imul(((h << 5) | (h >>> 27)) ^ figColourId(ink), 0xc2b2ae35);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  return h | 0;
+}
+
+function figSame(e, f, halo, ink) {
+  const a = e.n,
+    b = f.n,
+    c = e.s,
+    d = f.s;
+  if (a.length !== b.length || c.length !== d.length || e.halo !== halo || e.ink !== ink) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  for (let i = 0; i < c.length; i++) if (c[i] !== d[i]) return false;
+  return true;
+}
+
+/** Works out the box that the figure is drawn in (halo included). False when it has none or is too large to keep. */
+function figBox(e) {
+  const n = e.n;
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity,
+    pad = 0;
+  const pt = (x, y) => {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  };
+  for (let i = 0; i < n.length; i = figNext(n, i)) {
+    pad = Math.max(pad, ((n[i + 1] || 1.5) + 4.5) / 2);
+    switch (n[i]) {
+      case F_LINE:
+      case F_POLY:
+        for (let j = i + 4, end = j + n[i + 3] * 2; j < end; j += 2) pt(n[j], n[j + 1]);
+        break;
+      case F_QUAD:
+        pt(n[i + 3], n[i + 4]);
+        pt(n[i + 5], n[i + 6]);
+        pt(n[i + 7], n[i + 8]);
+        break;
+      case F_CIRC:
+        pt(n[i + 3] - n[i + 5], n[i + 4] - n[i + 5]);
+        pt(n[i + 3] + n[i + 5], n[i + 4] + n[i + 5]);
+        break;
+      case F_ELL: {
+        const r = Math.max(n[i + 5], n[i + 6]);
+        pt(n[i + 3] - r, n[i + 4] - r);
+        pt(n[i + 3] + r, n[i + 4] + r);
+        break;
+      }
+      case F_WEDGE:
+        pt(-n[i + 3], -n[i + 3]);
+        pt(n[i + 3], n[i + 3]);
+        break;
+      default:
+        for (let j = i + 4, end = j + n[i + 3]; j < end;) {
+          const m = n[j++];
+          if (m === STEP_Z) continue;
+          pt(n[j], n[j + 1]);
+          j += 2;
+          if (m === STEP_Q) {
+            pt(n[j], n[j + 1]);
+            j += 2;
+          }
+        }
+    }
+  }
+  pad += 1.5;
+  x0 = Math.floor(x0 - pad);
+  y0 = Math.floor(y0 - pad);
+  x1 = Math.ceil(x1 + pad);
+  y1 = Math.ceil(y1 + pad);
+  const area = (x1 - x0) * (y1 - y0);
+  if (!(area > 0 && area <= FIG_MAX_AREA)) return false;
+  e.x0 = x0;
+  e.y0 = y0;
+  e.x1 = x1;
+  e.y1 = y1;
+  return true;
+}
+
+/** The picture of figure f if it is one that stays the same, otherwise null. */
+function figPicture(f, halo, ink) {
+  const h = figHash(f, halo, ink);
+  let e = figKept.get(h);
+  if (e) {
+    if (!figSame(e, f, halo, ink)) return null;
+    e.at = figTick;
+    return e.box ? sprite(e, e.x0, e.y0, e.x1, e.y1, e.paint) : null;
+  }
+  // not kept yet: has this very description come by a few times in a row?
+  const slot = h & (FIG_SLOTS - 1);
+  if (figSlotHash[slot] !== h || figTick - figSlotAt[slot] > 1) {
+    figSlotHash[slot] = h;
+    figSlotCount[slot] = 1;
+    figSlotAt[slot] = figTick;
+    return null;
+  }
+  figSlotAt[slot] = figTick;
+  if (++figSlotCount[slot] < FIG_KEEP_AFTER) return null;
+  e = { n: f.n, s: f.s, halo, ink, at: figTick, box: false, x0: 0, y0: 0, x1: 0, y1: 0, paint: null };
+  e.box = figBox(e);
+  e.paint = () => figDraw(ctx, e, halo, ink); // ctx is aimed at the picture while it is being painted
+  figKept.set(h, e);
+  return e.box ? sprite(e, e.x0, e.y0, e.x1, e.y1, e.paint) : null;
+}
+
+/** Call once per frame. Forgets the kept figures that are no longer being drawn. */
+function tickFigs() {
+  figTick++;
+  if (figTick % 64) return;
+  for (const [h, e] of figKept)
+    if (figTick - e.at > 120) {
+      figKept.delete(h);
+      dropSprite(e);
+    }
+}
+
 function renderFig(g, f, x, y, face, rot, sc = 1, alpha = 1, halo = 'rgba(255,255,255,.92)', ink = INK) {
   if (sc <= 0.01) return;
   g.save();
@@ -542,25 +939,11 @@ function renderFig(g, f, x, y, face, rot, sc = 1, alpha = 1, halo = 'rgba(255,25
   g.translate(x, y);
   if (rot) g.rotate(rot);
   g.scale(face * sc, sc);
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-  g.strokeStyle = halo;
-  for (const o of f.o) {
-    if (o.ns && !o.fill) continue;
-    g.lineWidth = (o.lw || 1.5) + 4.5;
-    g.stroke(o.p);
-  }
-  for (const o of f.o) {
-    if (o.fill) {
-      g.fillStyle = o.fill;
-      g.fill(o.p);
-    }
-    if (!o.ns) {
-      g.strokeStyle = o.col || ink;
-      g.lineWidth = o.lw;
-      g.stroke(o.p);
-    }
-  }
+  // a picture only stands in for the real drawing where the two look the same:
+  // on the screen itself, at about full size, and when nothing shows through
+  const pic = !spritesOff && g === frontCtx && sc >= 0.5 && g.globalAlpha > 0.999 ? figPicture(f, halo, ink) : null;
+  if (pic) stamp(g, pic);
+  else figDraw(g, f, halo, ink);
   g.restore();
 }
 const bobOf = (s, amp = 1.5) => (s.moving ? -Math.abs(Math.sin(s.ph)) * amp : 0);
@@ -1885,6 +2268,232 @@ const FIG = {
   },
 };
 
+/* ---- src/gfx/crossings.js ---- */
+// Where a later line crosses the moving decoration of an earlier one.
+// Line ink lives on the backdrop, but the decoration of a power line (zigzag, arrows, sparks) moves every frame and is
+// drawn on the front canvas, which lies on top of all ink. Where a later line crosses, its ink has to cover that
+// decoration, as it did when everything was drawn in order on one canvas. So, in drawing order:
+//   1. before a line's own decoration is drawn, the line's ink is painted onto the moving things drawn so far
+//      (only onto them: 'source-atop' leaves empty parts of the front canvas empty);
+//   2. after its decoration is drawn, the places it touches are remembered for the lines that follow.
+// The ink comes from the world's own drawLine, kept as small square pictures ("tiles") that are only made where a
+// crossing really happens and only made again when the line changes.
+
+/** Tile size in device pixels. Tiles sit on whole device pixels, so their ink matches the backdrop's exactly. */
+const INK_TILE = 64;
+/** How far (px) a power decoration reaches from the middle of its line. */
+const DECO_REACH = 7;
+/** How far (px) line ink reaches from the middle of its line, unless the world says otherwise (`inkReach`). */
+const INK_REACH = 9;
+/** No more tiles than this are kept (16 KB each). Past it, new crossings are left as they are until old lines fade. */
+const INK_MAX_TILES = 1600;
+
+let xCols = 0;
+let xRows = 0;
+/** Per grid cell: the number of the last frame in which something moving was drawn there. */
+let xSeenAt = new Uint32Array(0);
+/** Per grid cell: scratch marks used while listing the cells of one line. */
+let xScratch = new Uint32Array(0);
+let xFrame = 0;
+let xSerial = 0;
+let xEpoch = 1;
+let xAny = false;
+let xTileCount = 0;
+const xPool = [];
+
+/** Everything known about tiles is out of date (new canvas size or pixel density). */
+function resetCrossings() {
+  xEpoch++;
+  xCols = Math.ceil(cv.width / INK_TILE);
+  xRows = Math.ceil(cv.height / INK_TILE);
+  const n = Math.max(1, xCols * xRows);
+  if (xSeenAt.length !== n) {
+    xSeenAt = new Uint32Array(n);
+    xScratch = new Uint32Array(n);
+  } else xSeenAt.fill(0);
+  xTileCount = 0;
+  xPool.length = 0;
+}
+
+/** Call at the start of a frame, before anything is drawn on the front canvas. */
+function beginCrossings() {
+  if (xCols !== Math.ceil(cv.width / INK_TILE) || xRows !== Math.ceil(cv.height / INK_TILE)) resetCrossings();
+  xFrame++;
+  xAny = false;
+}
+
+/** Lists the grid cells within `reach` px of line L into `out`. */
+function cellsAlong(L, reach, out) {
+  const P = L.pts,
+    k = DPR / INK_TILE;
+  xSerial++;
+  out.length = 0;
+  let px = P[0].x,
+    py = P[0].y;
+  for (let i = 0; i < P.length; i++) {
+    const qx = P[i].x,
+      qy = P[i].y,
+      d = Math.hypot(qx - px, qy - py),
+      n = Math.max(1, Math.ceil(d / 12)),
+      r = reach + d / n / 2;
+    for (let s = 1; s <= n; s++) {
+      const x = px + ((qx - px) * s) / n,
+        y = py + ((qy - py) * s) / n,
+        cx0 = Math.max(0, Math.floor((x - r) * k)),
+        cx1 = Math.min(xCols - 1, Math.floor((x + r) * k)),
+        cy0 = Math.max(0, Math.floor((y - r) * k)),
+        cy1 = Math.min(xRows - 1, Math.floor((y + r) * k));
+      for (let cy = cy0; cy <= cy1; cy++)
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const c = cy * xCols + cx;
+          if (xScratch[c] !== xSerial) {
+            xScratch[c] = xSerial;
+            out.push(c);
+          }
+        }
+    }
+    px = qx;
+    py = qy;
+  }
+}
+
+/** Lists every grid cell that touches the bounding box of line L into `out`. */
+function cellsInBox(L, reach, out) {
+  const k = DPR / INK_TILE,
+    cx0 = Math.max(0, Math.floor((L.x0 - reach) * k)),
+    cx1 = Math.min(xCols - 1, Math.floor((L.x1 + reach) * k)),
+    cy0 = Math.max(0, Math.floor((L.y0 - reach) * k)),
+    cy1 = Math.min(xRows - 1, Math.floor((L.y1 + reach) * k));
+  out.length = 0;
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) out.push(cy * xCols + cx);
+}
+
+/** The line's notes: which cells its ink and its decoration touch, and the ink tiles made so far. */
+function crossingNotes(L) {
+  let n = L._x;
+  if (!n) n = L._x = { epoch: 0, v: -1, n: -1, ink: [], deco: [], tiles: null };
+  const v = L._rv | 0,
+    len = L.pts.length;
+  if (n.epoch !== xEpoch || n.v !== v || n.n !== len) {
+    if (n.epoch !== xEpoch) n.tiles = null; // tiles from another canvas size are simply forgotten
+    n.epoch = xEpoch;
+    n.v = v;
+    n.n = len;
+    const reach = world.inkReach ?? INK_REACH;
+    if (world.inkFillsBox && world.inkFillsBox(L)) cellsInBox(L, reach, n.ink);
+    else cellsAlong(L, reach, n.ink);
+    cellsAlong(L, DECO_REACH, n.deco);
+  }
+  return n;
+}
+
+/** Something that moves was just drawn at x,y (radius r) and belongs underneath the ink of the lines drawn after it. */
+function movingAt(x, y, r) {
+  const k = DPR / INK_TILE,
+    cx0 = Math.max(0, Math.floor((x - r) * k)),
+    cx1 = Math.min(xCols - 1, Math.floor((x + r) * k)),
+    cy0 = Math.max(0, Math.floor((y - r) * k)),
+    cy1 = Math.min(xRows - 1, Math.floor((y + r) * k));
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) xSeenAt[cy * xCols + cx] = xFrame;
+  xAny = true;
+}
+
+/** The decoration of line L was just drawn. */
+function movingAlong(L) {
+  const cells = crossingNotes(L).deco;
+  for (let i = 0; i < cells.length; i++) xSeenAt[cells[i]] = xFrame;
+  xAny = true;
+}
+
+function inkTile(L, notes, cell) {
+  const tiles = notes.tiles || (notes.tiles = new Map());
+  let t = tiles.get(cell);
+  if (t) return t;
+  if (xTileCount >= INK_MAX_TILES) return null;
+  t = xPool.pop();
+  if (!t) {
+    t = document.createElement('canvas');
+    t.width = t.height = INK_TILE;
+  }
+  const g = t.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, INK_TILE, INK_TILE);
+  g.save();
+  g.setTransform(DPR, 0, 0, DPR, -(cell % xCols) * INK_TILE, -Math.floor(cell / xCols) * INK_TILE);
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  const prev = aim(g);
+  try {
+    world.drawLine(L, 1);
+  } finally {
+    aim(prev);
+    g.restore();
+  }
+  tiles.set(cell, t);
+  xTileCount++;
+  return t;
+}
+
+/**
+ * Paints the ink of line L (shown at strength a) onto the moving things drawn so far this frame, and nowhere else.
+ * Call it for every line, in drawing order, just before the line's own decoration.
+ */
+function coverWithInk(L, a) {
+  if (!xAny) return;
+  const notes = crossingNotes(L),
+    cells = notes.ink;
+  let open = false;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (xSeenAt[c] !== xFrame) continue;
+    const t = inkTile(L, notes, c);
+    if (!t) continue;
+    if (!open) {
+      open = true;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.globalAlpha = a;
+    }
+    t._at = xFrame;
+    ctx.drawImage(t, (c % xCols) * INK_TILE, Math.floor(c / xCols) * INK_TILE);
+  }
+  if (open) ctx.restore();
+}
+
+/**
+ * Line L looks different now (inside the given box in px, or everywhere when no box is given): its tiles there are
+ * thrown away and will be made again when they are next needed. Also call it when the line is gone.
+ */
+function forgetInk(L, x0, y0, x1, y1) {
+  const notes = L._x;
+  if (!notes || !notes.tiles || notes.epoch !== xEpoch) return;
+  const k = DPR / INK_TILE,
+    all = x0 === undefined;
+  for (const [cell, t] of notes.tiles) {
+    if (!all) {
+      const cx = cell % xCols,
+        cy = Math.floor(cell / xCols);
+      if (cx + 1 <= x0 * k || cx >= x1 * k || cy + 1 <= y0 * k || cy >= y1 * k) continue;
+    }
+    notes.tiles.delete(cell);
+    xTileCount--;
+    if (xPool.length < 256) xPool.push(t);
+  }
+}
+
+/** Throws away the tiles of line L that no crossing has needed for a while. */
+function pruneInk(L) {
+  const notes = L._x;
+  if (!notes || !notes.tiles || notes.epoch !== xEpoch) return;
+  for (const [cell, t] of notes.tiles)
+    if (xFrame - (t._at | 0) > 240) {
+      notes.tiles.delete(cell);
+      xTileCount--;
+      if (xPool.length < 256) xPool.push(t);
+    }
+}
+
 /* ---- src/entities/species.js ---- */
 // Body size, speed and voice of each creature.
 
@@ -2253,6 +2862,7 @@ function addPt(L, p) {
 }
 function recalc(L) {
   gridDirty = true;
+  L._rv = (L._rv | 0) + 1; // the points were replaced: tells the backdrop to repaint the whole line
   L.deco = null;
   L.cum = [0];
   L.len = 0;
@@ -2691,11 +3301,22 @@ function capOldest(cls, max, filter) {
 // Flowers, and the pink line that grows them.
 
 /* ---------- garden ---------- */
+const leafKeys = [];
+/** A leaf of length ~1.9·s, drawn from its stalk end at x,y. */
 function leaf(x, y, ang, s) {
   if (s <= 0.5) return;
+  // leaves of nearly the same size share one picture
+  const i = stepOf(s),
+    sb = sizeAt(i),
+    k = s / sb;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(ang);
+  ctx.scale(k, k);
+  picture(leafKeys[i + 8] || (leafKeys[i + 8] = 'leaf|' + i), -2, -sb * 0.42 - 2, sb * 1.9 + 2, sb * 0.42 + 2, () => paintLeaf(sb));
+  ctx.restore();
+}
+function paintLeaf(s) {
   ctx.fillStyle = '#72c06b';
   ctx.beginPath();
   ctx.ellipse(s * 0.9, 0, s, s * 0.42, 0, 0, TAU);
@@ -2706,22 +3327,9 @@ function leaf(x, y, ang, s) {
   ctx.moveTo(0, 0);
   ctx.lineTo(s * 1.7, 0);
   ctx.stroke();
-  ctx.restore();
 }
-function drawBloom(x, y, r, n, kind, c, bloom, rot) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(rot);
-  if (bloom < 0.12) {
-    ctx.fillStyle = '#6fbf6a';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.28, r * 0.4, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-  const s = easeBack((bloom - 0.12) / 0.88);
-  ctx.scale(s, s);
+/** An open flower head of radius r around 0,0. */
+function paintBloom(r, n, kind, c) {
   ctx.strokeStyle = 'rgba(255,255,255,.75)';
   ctx.lineWidth = 1.2;
   if (kind === 'tulip') {
@@ -2767,6 +3375,34 @@ function drawBloom(x, y, r, n, kind, c, bloom, rot) {
       }
     }
   }
+}
+/** The head of flower fl at x,y. */
+function drawBloom(fl, x, y, rot) {
+  const r = fl.r,
+    bloom = fl.bloom;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  if (bloom < 0.12) {
+    ctx.fillStyle = '#6fbf6a';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.28, r * 0.4, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  // an open flower never changes, so it is painted once and stamped from then on;
+  // flowers of the same kind and colour and nearly the same size share one picture
+  if (fl._pc !== fl.color) {
+    fl._pc = fl.color;
+    fl._pi = stepOf(r);
+    fl._pk = `bloom|${fl.kind}|${fl.n}|${fl.color}|${fl._pi}`;
+  }
+  const rb = sizeAt(fl._pi),
+    s = easeBack((bloom - 0.12) / 0.88) * (r / rb),
+    half = rb * 1.32 + 2;
+  ctx.scale(s, s);
+  picture(fl._pk, -half, -half, half, half, () => paintBloom(rb, fl.n, fl.kind, fl.color));
   ctx.restore();
 }
 class Flower {
@@ -2829,7 +3465,7 @@ class Flower {
       leaf(this.x + (hd.x - this.x) * 0.12, GY - this.h * 0.28, -0.5 + hd.sw, ls);
       leaf(this.x + (hd.x - this.x) * 0.3, GY - this.h * 0.52, Math.PI + 0.5 + hd.sw, ls * 0.9);
     }
-    drawBloom(hd.x, hd.y, this.r, this.n, this.kind, this.color, this.bloom, hd.sw + (this.kind === 'tulip' ? 0 : this.ph));
+    drawBloom(this, hd.x, hd.y, hd.sw + (this.kind === 'tulip' ? 0 : this.ph));
     ctx.restore();
   }
   hit(x, y) {
@@ -4399,6 +5035,10 @@ const seaWorld = {
   penIc: 'wave',
   penLabel: 'なみ',
   phys: { g: 260, drag: 1.2, ground: true },
+  // light and seaweed move underneath the paint, so nothing can be kept on the backdrop
+  live: true,
+  splashBlend: 'source-over',
+  splashAlpha: 0.82,
   stamps: [
     { id: 'fish', fig: 'fish', label: 'さかな' },
     { id: 'bubble', ic: 'bubble', label: 'あわ' },
@@ -4937,9 +5577,14 @@ function decoPts(L) {
   o.len = L.len;
   return (L.deco = o);
 }
+/** True when the line carries a moving decoration (the ones drawPower draws). */
+function hasPowerDeco(L) {
+  const pw = L.power;
+  return !(pw === 'normal' || pw === 'flower' || world.id === 'ride' || L.pts.length < 2);
+}
 function drawPower(L, a) {
   const pw = L.power;
-  if (pw === 'normal' || pw === 'flower' || world.id === 'ride' || L.pts.length < 2) return;
+  if (!hasPowerDeco(L)) return;
   ctx.save();
   ctx.globalAlpha = a;
   ctx.lineCap = 'round';
@@ -7235,6 +7880,284 @@ function grassBand(g, top, fill, edge) {
   g.fill();
 }
 
+/* ---- src/gfx/backdrop.js ---- */
+// The painted backdrop.
+// The world's background, the paint splashes, the pattern fills and the ink of the lines change rarely, so they
+// are kept on their own canvas underneath the things that move. Every frame each painted item is compared with
+// how it was painted last time, and only the rectangles where something changed are painted again:
+// background first, then every item that touches the rectangle, in the usual order.
+// When a lot changes at once this ends up repainting everything, which is what the old code did every frame.
+
+/** Fades are painted in this many steps, so a fading item is repainted about a dozen times a second. */
+const STEPS = 64;
+/** How far (px) a line's look can reach outside the bounding box of its points. */
+const MARGIN = 26;
+/** How far back from its end (px) a line's look can change when it grows. */
+const TAIL = 30;
+
+let paintedWorld = null;
+let paintedBase = null;
+let full = true;
+let tick = 0;
+// what is on the backdrop now, in paint order
+let recS = [];
+let recF = [];
+let recL = [];
+let nextS = [];
+let nextF = [];
+let nextL = [];
+// rectangles to repaint, in device pixels: x0, y0, x1, y1
+const dirty = [];
+
+/** The whole backdrop has to be painted again (new background, new size, another world). */
+function invalidateBackdrop() {
+  full = true;
+  resetCrossings();
+}
+
+function mark(x0, y0, x1, y1) {
+  let a0 = Math.max(0, Math.floor(x0 * DPR)),
+    b0 = Math.max(0, Math.floor(y0 * DPR)),
+    a1 = Math.min(backCtx.canvas.width, Math.ceil(x1 * DPR)),
+    b1 = Math.min(backCtx.canvas.height, Math.ceil(y1 * DPR));
+  if (a1 <= a0 || b1 <= b0) return;
+  // join with any rectangle it touches, so that nothing is painted twice
+  for (let i = 0; i < dirty.length;) {
+    if (a0 <= dirty[i + 2] && a1 >= dirty[i] && b0 <= dirty[i + 3] && b1 >= dirty[i + 1]) {
+      a0 = Math.min(a0, dirty[i]);
+      b0 = Math.min(b0, dirty[i + 1]);
+      a1 = Math.max(a1, dirty[i + 2]);
+      b1 = Math.max(b1, dirty[i + 3]);
+      dirty.splice(i, 4);
+      i = 0;
+    } else i += 4;
+  }
+  dirty.push(a0, b0, a1, b1);
+}
+const markRec = (r) => mark(r.x0, r.y0, r.x1, r.y1);
+
+/** Bounding box of line L from distance d0 along it to its end. */
+function tailBox(L, d0, out) {
+  const P = L.pts,
+    C = L.cum;
+  let i = P.length - 1,
+    x0 = P[i].x,
+    y0 = P[i].y,
+    x1 = x0,
+    y1 = y0;
+  for (i--; i >= 0; i--) {
+    const p = P[i];
+    if (p.x < x0) x0 = p.x;
+    if (p.x > x1) x1 = p.x;
+    if (p.y < y0) y0 = p.y;
+    if (p.y > y1) y1 = p.y;
+    if (C[i] < d0) break;
+  }
+  out.x0 = x0;
+  out.y0 = y0;
+  out.x1 = x1;
+  out.y1 = y1;
+}
+const box = { x0: 0, y0: 0, x1: 0, y1: 0 };
+
+function collect() {
+  tick++;
+  // ---- paint splashes
+  const wa = world.splashAlpha ?? 1;
+  for (const s of S) {
+    const age = clock - s.born,
+      sc = easeBack(age / 0.35),
+      a = Math.round(clamp((s.life - age) / s.fade, 0, 1) * wa * STEPS) / STEPS,
+      h = s.pad * sc + 1;
+    let r = s._bk;
+    if (!r) {
+      r = s._bk = { o: s, a, sc, x0: s.x - h, y0: s.y - h, x1: s.x + h, y1: s.y + h, t: 0 };
+      markRec(r);
+    } else if (r.a !== a || r.sc !== sc) {
+      markRec(r);
+      r.a = a;
+      r.sc = sc;
+      r.x0 = s.x - h;
+      r.y0 = s.y - h;
+      r.x1 = s.x + h;
+      r.y1 = s.y + h;
+      markRec(r);
+    }
+    r.t = tick;
+    nextS.push(r);
+  }
+  // ---- pattern fills of closed loops
+  for (const L of lines) {
+    if (!L.fill) continue;
+    const a = Math.round(lineAlpha(L) * Math.min(1, (clock - L.doneAt) * 3) * STEPS) / STEPS,
+      v = L._rv | 0,
+      n = L.pts.length;
+    let r = L._bf;
+    if (!r) {
+      r = L._bf = { o: L, a, v, n, fill: L.fill, x0: L.x0 - 2, y0: L.y0 - 2, x1: L.x1 + 2, y1: L.y1 + 2, t: 0 };
+      markRec(r);
+    } else if (r.a !== a || r.v !== v || r.n !== n || r.fill !== L.fill) {
+      markRec(r);
+      r.a = a;
+      r.v = v;
+      r.n = n;
+      r.fill = L.fill;
+      r.x0 = L.x0 - 2;
+      r.y0 = L.y0 - 2;
+      r.x1 = L.x1 + 2;
+      r.y1 = L.y1 + 2;
+      markRec(r);
+    }
+    r.t = tick;
+    nextF.push(r);
+  }
+  // ---- line ink
+  const m = world.lineMargin ?? MARGIN,
+    tail = world.lineTail ?? TAIL,
+    keyOf = world.lineKey,
+    shownOf = world.lineShown;
+  for (const L of lines) {
+    const a = Math.round(lineAlpha(L) * STEPS) / STEPS,
+      v = L._rv | 0,
+      n = L.pts.length,
+      d = shownOf ? shownOf(L) : L.len,
+      k = keyOf ? keyOf(L) : 0;
+    let r = L._bl;
+    if (!r) {
+      r = L._bl = { o: L, a, v, n, d, k, done: L.done, color: L.color, x0: L.x0 - m, y0: L.y0 - m, x1: L.x1 + m, y1: L.y1 + m, t: 0 };
+      if (a > 0) markRec(r);
+    } else if (r.a !== a || r.v !== v || r.n !== n || r.d !== d || r.k !== k || r.done !== L.done || r.color !== L.color) {
+      const grew = r.a === a && r.v === v && r.k === k && r.done === L.done && r.color === L.color && n >= r.n && d >= r.d && r.n > 1;
+      if (grew) {
+        // only the end of the line changed: repaint just that part
+        tailBox(L, Math.min(r.d, d) - tail, box);
+        mark(box.x0 - m, box.y0 - m, box.x1 + m, box.y1 + m);
+        forgetInk(L, box.x0 - m, box.y0 - m, box.x1 + m, box.y1 + m);
+      } else {
+        if (r.a > 0) markRec(r);
+        // a fade only changes how strongly the ink is shown, which the tiles do not record
+        if (r.v !== v || r.n !== n || r.d !== d || r.k !== k || r.done !== L.done || r.color !== L.color) forgetInk(L);
+        else if ((tick & 63) === 0) pruneInk(L);
+      }
+      r.a = a;
+      r.v = v;
+      r.n = n;
+      r.d = d;
+      r.k = k;
+      r.done = L.done;
+      r.color = L.color;
+      r.x0 = L.x0 - m;
+      r.y0 = L.y0 - m;
+      r.x1 = L.x1 + m;
+      r.y1 = L.y1 + m;
+      if (!grew && a > 0) markRec(r);
+    }
+    r.t = tick;
+    nextL.push(r);
+  }
+  // ---- whatever was painted before and is gone now
+  for (const r of recS) if (r.t !== tick) (markRec(r), (r.o._bk = null));
+  for (const r of recF) if (r.t !== tick) (markRec(r), (r.o._bf = null));
+  for (const r of recL)
+    if (r.t !== tick) {
+      if (r.a > 0) markRec(r);
+      r.o._bl = null;
+      forgetInk(r.o);
+    }
+  let t = recS;
+  recS = nextS;
+  nextS = t;
+  nextS.length = 0;
+  t = recF;
+  recF = nextF;
+  nextF = t;
+  nextF.length = 0;
+  t = recL;
+  recL = nextL;
+  nextL = t;
+  nextL.length = 0;
+}
+
+/** Paints one rectangle (device pixels) of the backdrop from scratch. */
+function paint(px0, py0, px1, py1) {
+  const g = backCtx,
+    pw = px1 - px0,
+    ph = py1 - py0,
+    x0 = px0 / DPR,
+    y0 = py0 / DPR,
+    x1 = px1 / DPR,
+    y1 = py1 / DPR;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.beginPath();
+  g.rect(px0, py0, pw, ph);
+  g.clip();
+  const prev = aim(g);
+  if (world.under) {
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    world.under();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  } else g.clearRect(px0, py0, pw, ph);
+  g.drawImage(bgc, px0, py0, pw, ph, px0, py0, pw, ph);
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.globalCompositeOperation = world.splashBlend || 'multiply';
+  for (const r of recS) {
+    if (r.a <= 0 || r.x1 <= x0 || r.x0 >= x1 || r.y1 <= y0 || r.y0 >= y1) continue;
+    const s = r.o,
+      sz = s.pad * 2 * r.sc;
+    if (sz <= 0) continue;
+    g.globalAlpha = r.a;
+    g.drawImage(s.c, s.x - sz / 2, s.y - sz / 2, sz, sz);
+  }
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  for (const r of recF) {
+    if (r.a <= 0 || r.x1 <= x0 || r.x0 >= x1 || r.y1 <= y0 || r.y0 >= y1) continue;
+    const P = r.o.pts;
+    g.globalAlpha = r.a * 0.92;
+    g.beginPath();
+    g.moveTo(P[0].x, P[0].y);
+    for (let i = 1; i < P.length; i++) g.lineTo(P[i].x, P[i].y);
+    g.closePath();
+    g.fillStyle = r.o.fill;
+    g.fill();
+  }
+  g.globalAlpha = 1;
+  for (const r of recL) {
+    if (r.a <= 0 || r.x1 <= x0 || r.x0 >= x1 || r.y1 <= y0 || r.y0 >= y1) continue;
+    world.drawLine(r.o, r.a);
+  }
+  aim(prev);
+  g.restore();
+}
+
+/** How strongly the ink of line L is painted on the backdrop right now (fades go in steps). */
+function inkStrength(L) {
+  return L._bl ? L._bl.a : 0;
+}
+
+/** Brings the backdrop up to date. Call once per frame, before the moving things are drawn. */
+function syncBackdrop() {
+  const base = world.baseKey ? world.baseKey() : 0;
+  if (paintedWorld !== world || paintedBase !== base) full = true;
+  paintedWorld = world;
+  paintedBase = base;
+  collect();
+  const cw = backCtx.canvas.width,
+    ch = backCtx.canvas.height;
+  if (!full) {
+    let area = 0;
+    for (let i = 0; i < dirty.length; i += 4) area += (dirty[i + 2] - dirty[i]) * (dirty[i + 3] - dirty[i + 1]);
+    if (area > cw * ch * 0.6) full = true;
+  }
+  if (full) paint(0, 0, cw, ch);
+  else for (let i = 0; i < dirty.length; i += 4) paint(dirty[i], dirty[i + 1], dirty[i + 2], dirty[i + 3]);
+  dirty.length = 0;
+  full = false;
+}
+
 /* ---- src/worlds/dino.js ---- */
 // World: dinosaurs and the volcano.
 
@@ -7745,10 +8668,15 @@ class Plane {
     }
   }
 }
-function drawTrainCar(x, y, a, c, head) {
+/** One car of a train seen from above, at x,y and turned by a. `key` names its picture (same colour, same kind). */
+function drawTrainCar(x, y, a, c, head, key) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(a);
+  picture(key, -29, -16, 36, 16, () => paintTrainCar(c, head));
+  ctx.restore();
+}
+function paintTrainCar(c, head) {
   ctx.lineJoin = 'round';
   ctx.fillStyle = '#4a4660';
   ctx.fillRect(-25, -2, 5, 4);
@@ -7786,7 +8714,6 @@ function drawTrainCar(x, y, a, c, head) {
     ctx.arc(26, 4.5, 2.4, 0, TAU);
     ctx.fill();
   }
-  ctx.restore();
 }
 class Train {
   constructor(L, c) {
@@ -7836,11 +8763,16 @@ class Train {
     }
   }
   draw() {
+    if (this._kcol !== this.color) {
+      this._kcol = this.color;
+      this._kc = 'traincar|' + this.color;
+      this._kh = 'trainhead|' + this.color;
+    }
     ctx.save();
     ctx.globalAlpha *= lineAlpha(this.L);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
-      drawTrainCar(c.x, c.y, c.a, this.color, c.head);
+      drawTrainCar(c.x, c.y, c.a, this.color, c.head, c.head ? this._kh : this._kc);
     }
     ctx.restore();
   }
@@ -8257,6 +9189,10 @@ const gardenWorld = {
   penIc: 'vine',
   penLabel: 'つる',
   phys: LAND,
+  // a vine shows only as far as it has grown, and its newest leaves are still unfolding
+  lineShown: (L) => L.grow,
+  lineTail: 80,
+  inkReach: 24, // leaves stick out from the vine
   stamps: [
     { id: 'seed', ic: 'seed', label: 'たね' },
     { id: 'rain', ic: 'rain', label: 'あめ' },
@@ -8554,6 +9490,8 @@ const spaceWorld = {
   penIc: 'sparkle',
   penLabel: 'きどう',
   phys: { g: 0, drag: 0.02, ground: false, box: true, planets: true },
+  splashBlend: 'screen',
+  splashAlpha: 0.7,
   stamps: [
     { id: 'planet', ic: 'planet', label: 'わくせい' },
     { id: 'star', ic: 'star', label: 'ほし' },
@@ -8604,6 +9542,7 @@ const spaceWorld = {
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.r * 1.6, 0, TAU);
       ctx.fill();
+      movingAt(s.x, s.y, s.r * 1.6); // the twinkle belongs underneath any line that passes over it
     }
     ctx.restore();
     if (Math.random() < 0.004) {
@@ -8785,6 +9724,10 @@ const koroWorld = {
   penIc: 'pencil',
   penLabel: 'レール',
   phys: { g: 950, drag: 0.02, ground: true },
+  // the cup shows how many marbles went in
+  lineKey: (L) => (L.cup ? L.cup.count | 0 : 0),
+  lineMargin: 44,
+  inkFillsBox: (L) => !!L.cup, // a cup is filled in
   stamps: [
     { id: 'marble', ic: 'marble', label: 'ビーだま' },
     { id: 'bell', ic: 'bell', label: 'ベル' },
@@ -9319,6 +10262,8 @@ const clockWorld = {
   penIc: 'pencil',
   penLabel: 'せん',
   phys: LAND,
+  // the sky follows the time on the clock
+  baseKey: () => clk.t,
   noBubbles: true,
   bare: true,
   defaultTool: 'none',
@@ -9654,6 +10599,9 @@ const musicWorld = {
   penIc: 'pencil',
   penLabel: 'がっき',
   phys: { g: 700, drag: 0.02, ground: true },
+  // a string that was just struck vibrates for a moment
+  lineKey: (L) => (clock - (L.vib || -9) < 0.7 ? clock : 0),
+  inkReach: 12, // a plucked string swings sideways
   stamps: [
     { id: 'notes', ic: 'notes', label: 'おとだま' },
     { id: 'machine', ic: 'dropper', label: 'おとマシン' },
@@ -9781,6 +10729,9 @@ const snowWorld = {
   penIc: 'pencil',
   penLabel: 'さか',
   phys: { g: 900, drag: 0.05, ground: true },
+  // snow slowly piles up on a finished line
+  lineKey: (L) => (!L.done ? -1 : L.perm || L.seeded ? 56 : Math.round(clamp((clock - L.doneAt) / 14, 0, 1) * 56)),
+  inkReach: 13, // snow piles up on top of the line
   slippery: true,
   stamps: [
     { id: 'penguin', fig: 'penguin', label: 'ペンギン' },
@@ -10681,6 +11632,8 @@ function resize() {
   setH(innerHeight);
   cv.width = Math.round(W * DPR);
   cv.height = Math.round(H * DPR);
+  back.width = cv.width;
+  back.height = cv.height;
   measure();
   rebuildBg();
   for (const e of E) {
@@ -10694,6 +11647,7 @@ function rebuildBg() {
   bg.setTransform(DPR, 0, 0, DPR, 0, 0);
   world.bg(bg);
   paper(bg, world.id === 'space');
+  invalidateBackdrop();
 }
 
 /* ---- src/app/render.js ---- */
@@ -10707,41 +11661,65 @@ let snapAt = 0;
 function setSnapAt(v) {
   return (snapAt = v);
 }
+/**
+ * A world marked `live` (the sea, where light and seaweed move underneath the paint) is drawn from scratch every
+ * frame. Every other world keeps background, paint and line ink on the backdrop and only draws what moves here.
+ */
 function render() {
+  const live = !!world.live;
+  tickSprites();
+  tickFigs();
+  if (back.hidden !== live) back.hidden = live;
+  if (!live) syncBackdrop();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  world.under && world.under();
-  ctx.drawImage(bgc, 0, 0, W, H);
-  world.fx && world.fx();
-  ctx.save();
-  ctx.globalCompositeOperation = worldId === 'sea' ? 'source-over' : worldId === 'space' ? 'screen' : 'multiply';
-  for (const s of S) {
-    const age = clock - s.born,
-      sc = easeBack(age / 0.35),
-      a = clamp((s.life - age) / s.fade, 0, 1) * (worldId === 'sea' ? 0.82 : worldId === 'space' ? 0.7 : 1);
-    ctx.globalAlpha = a;
-    const sz = s.pad * 2 * sc;
-    ctx.drawImage(s.c, s.x - sz / 2, s.y - sz / 2, sz, sz);
+  if (live) {
+    world.under && world.under();
+    ctx.drawImage(bgc, 0, 0, W, H);
+  } else {
+    ctx.clearRect(0, 0, W, H);
+    beginCrossings();
   }
-  ctx.restore();
+  world.fx && world.fx();
+  if (live) {
+    ctx.save();
+    ctx.globalCompositeOperation = world.splashBlend || 'multiply';
+    const wa = world.splashAlpha ?? 1;
+    for (const s of S) {
+      const age = clock - s.born,
+        sc = easeBack(age / 0.35),
+        a = clamp((s.life - age) / s.fade, 0, 1) * wa;
+      ctx.globalAlpha = a;
+      const sz = s.pad * 2 * sc;
+      ctx.drawImage(s.c, s.x - sz / 2, s.y - sz / 2, sz, sz);
+    }
+    ctx.restore();
+  }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  for (const L of lines)
-    if (L.fill) {
-      const a = lineAlpha(L) * Math.min(1, (clock - L.doneAt) * 3);
-      ctx.save();
-      ctx.globalAlpha = a * 0.92;
-      ctx.beginPath();
-      L.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.closePath();
-      ctx.fillStyle = L.fill;
-      ctx.fill();
-      ctx.restore();
-    }
+  if (live)
+    for (const L of lines)
+      if (L.fill) {
+        const a = lineAlpha(L) * Math.min(1, (clock - L.doneAt) * 3);
+        ctx.save();
+        ctx.globalAlpha = a * 0.92;
+        ctx.beginPath();
+        L.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+        ctx.closePath();
+        ctx.fillStyle = L.fill;
+        ctx.fill();
+        ctx.restore();
+      }
   for (const L of lines) {
     const a = lineAlpha(L);
-    if (a > 0) {
+    if (a <= 0) continue;
+    if (live) {
       world.drawLine(L, a);
       drawPower(L, a);
+    } else {
+      // the ink itself is on the backdrop; here it only has to cover the moving decoration of earlier lines
+      coverWithInk(L, inkStrength(L));
+      drawPower(L, a);
+      if (hasPowerDeco(L)) movingAlong(L);
     }
   }
   E.sort((a, b) => a.z - b.z);
@@ -10882,7 +11860,9 @@ function resetWorld() {
   const c = document.createElement('canvas');
   c.width = cv.width;
   c.height = cv.height;
-  c.getContext('2d').drawImage(cv, 0, 0);
+  const g = c.getContext('2d');
+  if (!back.hidden) g.drawImage(back, 0, 0);
+  g.drawImage(cv, 0, 0);
   setSnap(c);
   setSnapAt(clock);
   setMyDrawings([]);

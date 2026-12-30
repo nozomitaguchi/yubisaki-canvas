@@ -1,14 +1,18 @@
 // Draws one frame.
-import { ctx, bgc } from '../core/canvas.js';
+import { ctx, back, bgc } from '../core/canvas.js';
 import { W, H, DPR, SC } from '../core/screen.js';
 import { clock } from '../core/clock.js';
 import { TAU, FONT, clamp, easeBack } from '../core/util.js';
-import { worldId, world } from '../core/state.js';
+import { world } from '../core/state.js';
 import { P, drawEmote } from '../sim/particles.js';
 import { lines, lineAlpha } from '../sim/lines.js';
 import { S } from '../sim/splash.js';
 import { E } from '../sim/entities.js';
-import { drawPower } from '../gfx/line-art.js';
+import { drawPower, hasPowerDeco } from '../gfx/line-art.js';
+import { syncBackdrop, inkStrength } from '../gfx/backdrop.js';
+import { tickSprites } from '../gfx/sprites.js';
+import { tickFigs } from '../gfx/fig.js';
+import { beginCrossings, coverWithInk, movingAlong } from '../gfx/crossings.js';
 import { drawErasers } from '../input/eraser.js';
 
 export let snap = null;
@@ -19,41 +23,65 @@ export let snapAt = 0;
 export function setSnapAt(v) {
   return (snapAt = v);
 }
+/**
+ * A world marked `live` (the sea, where light and seaweed move underneath the paint) is drawn from scratch every
+ * frame. Every other world keeps background, paint and line ink on the backdrop and only draws what moves here.
+ */
 export function render() {
+  const live = !!world.live;
+  tickSprites();
+  tickFigs();
+  if (back.hidden !== live) back.hidden = live;
+  if (!live) syncBackdrop();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  world.under && world.under();
-  ctx.drawImage(bgc, 0, 0, W, H);
-  world.fx && world.fx();
-  ctx.save();
-  ctx.globalCompositeOperation = worldId === 'sea' ? 'source-over' : worldId === 'space' ? 'screen' : 'multiply';
-  for (const s of S) {
-    const age = clock - s.born,
-      sc = easeBack(age / 0.35),
-      a = clamp((s.life - age) / s.fade, 0, 1) * (worldId === 'sea' ? 0.82 : worldId === 'space' ? 0.7 : 1);
-    ctx.globalAlpha = a;
-    const sz = s.pad * 2 * sc;
-    ctx.drawImage(s.c, s.x - sz / 2, s.y - sz / 2, sz, sz);
+  if (live) {
+    world.under && world.under();
+    ctx.drawImage(bgc, 0, 0, W, H);
+  } else {
+    ctx.clearRect(0, 0, W, H);
+    beginCrossings();
   }
-  ctx.restore();
+  world.fx && world.fx();
+  if (live) {
+    ctx.save();
+    ctx.globalCompositeOperation = world.splashBlend || 'multiply';
+    const wa = world.splashAlpha ?? 1;
+    for (const s of S) {
+      const age = clock - s.born,
+        sc = easeBack(age / 0.35),
+        a = clamp((s.life - age) / s.fade, 0, 1) * wa;
+      ctx.globalAlpha = a;
+      const sz = s.pad * 2 * sc;
+      ctx.drawImage(s.c, s.x - sz / 2, s.y - sz / 2, sz, sz);
+    }
+    ctx.restore();
+  }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  for (const L of lines)
-    if (L.fill) {
-      const a = lineAlpha(L) * Math.min(1, (clock - L.doneAt) * 3);
-      ctx.save();
-      ctx.globalAlpha = a * 0.92;
-      ctx.beginPath();
-      L.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.closePath();
-      ctx.fillStyle = L.fill;
-      ctx.fill();
-      ctx.restore();
-    }
+  if (live)
+    for (const L of lines)
+      if (L.fill) {
+        const a = lineAlpha(L) * Math.min(1, (clock - L.doneAt) * 3);
+        ctx.save();
+        ctx.globalAlpha = a * 0.92;
+        ctx.beginPath();
+        L.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+        ctx.closePath();
+        ctx.fillStyle = L.fill;
+        ctx.fill();
+        ctx.restore();
+      }
   for (const L of lines) {
     const a = lineAlpha(L);
-    if (a > 0) {
+    if (a <= 0) continue;
+    if (live) {
       world.drawLine(L, a);
       drawPower(L, a);
+    } else {
+      // the ink itself is on the backdrop; here it only has to cover the moving decoration of earlier lines
+      coverWithInk(L, inkStrength(L));
+      drawPower(L, a);
+      if (hasPowerDeco(L)) movingAlong(L);
     }
   }
   E.sort((a, b) => a.z - b.z);

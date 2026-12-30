@@ -267,6 +267,10 @@ export const gardenWorld = {
   penIc: 'vine',
   penLabel: 'つる',
   phys: LAND,
+  // a vine shows only as far as it has grown, and its newest leaves are still unfolding
+  lineShown: (L) => L.grow,
+  lineTail: 80,
+  inkReach: 24, // leaves stick out from the vine
   stamps: [
     { id: 'seed', ic: 'seed', label: 'たね' },
     { id: 'rain', ic: 'rain', label: 'あめ' },

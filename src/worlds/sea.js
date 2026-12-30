@@ -285,6 +285,10 @@ export const seaWorld = {
   penIc: 'wave',
   penLabel: 'なみ',
   phys: { g: 260, drag: 1.2, ground: true },
+  // light and seaweed move underneath the paint, so nothing can be kept on the backdrop
+  live: true,
+  splashBlend: 'source-over',
+  splashAlpha: 0.82,
   stamps: [
     { id: 'fish', fig: 'fish', label: 'さかな' },
     { id: 'bubble', ic: 'bubble', label: 'あわ' },

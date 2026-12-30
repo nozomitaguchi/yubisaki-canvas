@@ -108,6 +108,7 @@ export function addPt(L, p) {
 }
 export function recalc(L) {
   gridDirty = true;
+  L._rv = (L._rv | 0) + 1; // the points were replaced: tells the backdrop to repaint the whole line
   L.deco = null;
   L.cum = [0];
   L.len = 0;

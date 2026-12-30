@@ -19,6 +19,9 @@ export const snowWorld = {
   penIc: 'pencil',
   penLabel: 'さか',
   phys: { g: 900, drag: 0.05, ground: true },
+  // snow slowly piles up on a finished line
+  lineKey: (L) => (!L.done ? -1 : L.perm || L.seeded ? 56 : Math.round(clamp((clock - L.doneAt) / 14, 0, 1) * 56)),
+  inkReach: 13, // snow piles up on top of the line
   slippery: true,
   stamps: [
     { id: 'penguin', fig: 'penguin', label: 'ペンギン' },

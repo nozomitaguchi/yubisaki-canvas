@@ -1,10 +1,11 @@
 // Fitting the canvas and the ground line to the window.
-import { cv, bgc, bg } from '../core/canvas.js';
+import { cv, back, bgc, bg } from '../core/canvas.js';
 import { W, setW, H, setH, setDPR, DPR, setGY, setSC, SC, setUI_TOP } from '../core/screen.js';
 import { clamp } from '../core/util.js';
 import { world } from '../core/state.js';
 import { E } from '../sim/entities.js';
 import { paper } from '../gfx/scenery.js';
+import { invalidateBackdrop } from '../gfx/backdrop.js';
 import { kz } from '../worlds/kazu.js';
 import { worldsEl, dockEl } from '../ui/dom.js';
 import { numpadEl } from '../ui/numpad.js';
@@ -29,6 +30,8 @@ export function resize() {
   setH(innerHeight);
   cv.width = Math.round(W * DPR);
   cv.height = Math.round(H * DPR);
+  back.width = cv.width;
+  back.height = cv.height;
   measure();
   rebuildBg();
   for (const e of E) {
@@ -42,4 +45,5 @@ export function rebuildBg() {
   bg.setTransform(DPR, 0, 0, DPR, 0, 0);
   world.bg(bg);
   paper(bg, world.id === 'space');
+  invalidateBackdrop();
 }
