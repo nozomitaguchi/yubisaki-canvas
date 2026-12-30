@@ -18,6 +18,16 @@ import { paceNewWorld } from './pace.js';
 import { active } from '../input/pointer.js';
 import { startDemo, stopDemo } from '../ui/demo.js';
 
+// The share button of a phone's browser does not send the address on show but the page's canonical link, so that names
+// the world as well. The page is served with the plain address there, and search engines, which do not change worlds,
+// only ever read that one.
+const canonicalLink = document.querySelector('link[rel=canonical]');
+const plainAddress = canonicalLink && canonicalLink.href;
+const shareWorld = (id) => {
+  if (canonicalLink) canonicalLink.href = plainAddress + '#' + id;
+};
+if (namedInAddress(WORLD_ORDER)) shareWorld(worldId);
+
 // The address names the world on show (#sea), so passing the address on opens the same world.
 // Switches that stand next to it in the #part (#sea-fps) stay where they are.
 function showInAddress(id) {
@@ -28,6 +38,7 @@ function showInAddress(id) {
   try {
     history.replaceState(history.state, '', '#' + [id, ...others].join('-'));
   } catch (e) {}
+  shareWorld(id);
 }
 // The #part was typed over, or a link to another world was followed, while the page is open.
 addEventListener('hashchange', () => {
