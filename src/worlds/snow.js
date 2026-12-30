@@ -13,6 +13,10 @@ import { inkLine } from '../gfx/line-art.js';
 import { sky } from '../gfx/scenery.js';
 import { capWalkers } from '../sim/lifetime.js';
 
+/** How much snow lies on a finished line, 0 to 1. It piles up over 14 s, in steps too small to see (a quarter of a pixel). */
+const SNOW_STEPS = 28;
+const snowOn = (L) => (L.perm || L.seeded ? 1 : Math.round(clamp((clock - L.doneAt) / 14, 0, 1) * SNOW_STEPS) / SNOW_STEPS);
+
 export const snowWorld = {
   label: 'ゆき',
   ic: 'snowflake',
@@ -20,7 +24,7 @@ export const snowWorld = {
   penLabel: 'さか',
   phys: { g: 900, drag: 0.05, ground: true },
   // snow slowly piles up on a finished line
-  lineKey: (L) => (!L.done ? -1 : L.perm || L.seeded ? 56 : Math.round(clamp((clock - L.doneAt) / 14, 0, 1) * 56)),
+  lineKey: (L) => (L.done ? snowOn(L) : -1),
   inkReach: 13, // snow piles up on top of the line
   slippery: true,
   stamps: [
@@ -115,8 +119,9 @@ export const snowWorld = {
   },
   drawLine(L, a) {
     inkLine(L, a);
-    const sn = L.perm || L.seeded ? 1 : clamp((clock - L.doneAt) / 14, 0, 1);
-    if (!L.done || sn <= 0) return;
+    if (!L.done) return;
+    const sn = snowOn(L);
+    if (sn <= 0) return;
     const Pn = L.pts;
     ctx.save();
     ctx.globalAlpha *= a;

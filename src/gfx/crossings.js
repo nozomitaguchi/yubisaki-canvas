@@ -137,6 +137,13 @@ export function movingAlong(L) {
   xAny = true;
 }
 
+/** The ink of line L itself was just drawn on the front canvas (a line whose look changes every frame). */
+export function movingInk(L) {
+  const cells = crossingNotes(L).ink;
+  for (let i = 0; i < cells.length; i++) xSeenAt[cells[i]] = xFrame;
+  xAny = true;
+}
+
 function inkTile(L, notes, cell) {
   const tiles = notes.tiles || (notes.tiles = new Map());
   let t = tiles.get(cell);

@@ -18,6 +18,7 @@ import { myDrawings } from './app/drawings.js';
 import { eraseSnd } from './input/eraser.js';
 import { active } from './input/pointer.js';
 import { demo, demoAt, demoEnd, lastUser, userTouched } from './ui/demo.js';
+import { backdropStats } from './gfx/backdrop.js';
 
 if (/[?&]debug\b/.test(location.search)) {
   window.__dbg = {
@@ -74,5 +75,6 @@ if (/[?&]debug\b/.test(location.search)) {
       return demo;
     },
     userTouched,
+    backdropStats,
   };
 }

@@ -19,6 +19,8 @@ const STEPS = 64;
 const MARGIN = 26;
 /** How far back from its end (px) a line's look can change when it grows. */
 const TAIL = 30;
+/** Two rectangles are joined when the joined one is at most this many times the area of the two on their own. */
+const JOIN_WASTE = 1.1;
 
 let paintedWorld = null;
 let paintedBase = null;
@@ -46,16 +48,29 @@ function mark(x0, y0, x1, y1) {
     a1 = Math.min(backCtx.canvas.width, Math.ceil(x1 * DPR)),
     b1 = Math.min(backCtx.canvas.height, Math.ceil(y1 * DPR));
   if (a1 <= a0 || b1 <= b0) return;
-  // join with any rectangle it touches, so that nothing is painted twice
+  // Join it with a rectangle it touches when the joined rectangle is hardly bigger than the two apart.
+  // (Painting an overlap twice is harmless, a rectangle is always painted from scratch; it only costs time.)
   for (let i = 0; i < dirty.length;) {
-    if (a0 <= dirty[i + 2] && a1 >= dirty[i] && b0 <= dirty[i + 3] && b1 >= dirty[i + 1]) {
-      a0 = Math.min(a0, dirty[i]);
-      b0 = Math.min(b0, dirty[i + 1]);
-      a1 = Math.max(a1, dirty[i + 2]);
-      b1 = Math.max(b1, dirty[i + 3]);
-      dirty.splice(i, 4);
-      i = 0;
-    } else i += 4;
+    const c0 = dirty[i],
+      d0 = dirty[i + 1],
+      c1 = dirty[i + 2],
+      d1 = dirty[i + 3];
+    if (a0 <= c1 && a1 >= c0 && b0 <= d1 && b1 >= d0) {
+      const u0 = Math.min(a0, c0),
+        v0 = Math.min(b0, d0),
+        u1 = Math.max(a1, c1),
+        v1 = Math.max(b1, d1);
+      if ((u1 - u0) * (v1 - v0) <= ((a1 - a0) * (b1 - b0) + (c1 - c0) * (d1 - d0)) * JOIN_WASTE) {
+        a0 = u0;
+        b0 = v0;
+        a1 = u1;
+        b1 = v1;
+        dirty.splice(i, 4);
+        i = 0;
+        continue;
+      }
+    }
+    i += 4;
   }
   dirty.push(a0, b0, a1, b1);
 }
@@ -140,23 +155,26 @@ function collect() {
   const m = world.lineMargin ?? MARGIN,
     tail = world.lineTail ?? TAIL,
     keyOf = world.lineKey,
-    shownOf = world.lineShown;
+    shownOf = world.lineShown,
+    liveOf = world.lineLive;
   for (const L of lines) {
-    const a = Math.round(lineAlpha(L) * STEPS) / STEPS,
+    // a line whose look changes every frame is left off the backdrop and drawn with the moving things
+    const lift = liveOf ? !!liveOf(L) : false,
+      a = lift ? 0 : Math.round(lineAlpha(L) * STEPS) / STEPS,
       v = L._rv | 0,
       n = L.pts.length,
       d = shownOf ? shownOf(L) : L.len,
       k = keyOf ? keyOf(L) : 0;
     let r = L._bl;
     if (!r) {
-      r = L._bl = { o: L, a, v, n, d, k, done: L.done, color: L.color, x0: L.x0 - m, y0: L.y0 - m, x1: L.x1 + m, y1: L.y1 + m, t: 0 };
+      r = L._bl = { o: L, a, v, n, d, k, lift, done: L.done, color: L.color, x0: L.x0 - m, y0: L.y0 - m, x1: L.x1 + m, y1: L.y1 + m, t: 0 };
       if (a > 0) markRec(r);
     } else if (r.a !== a || r.v !== v || r.n !== n || r.d !== d || r.k !== k || r.done !== L.done || r.color !== L.color) {
       const grew = r.a === a && r.v === v && r.k === k && r.done === L.done && r.color === L.color && n >= r.n && d >= r.d && r.n > 1;
       if (grew) {
         // only the end of the line changed: repaint just that part
         tailBox(L, Math.min(r.d, d) - tail, box);
-        mark(box.x0 - m, box.y0 - m, box.x1 + m, box.y1 + m);
+        if (a > 0) mark(box.x0 - m, box.y0 - m, box.x1 + m, box.y1 + m);
         forgetInk(L, box.x0 - m, box.y0 - m, box.x1 + m, box.y1 + m);
       } else {
         if (r.a > 0) markRec(r);
@@ -169,6 +187,7 @@ function collect() {
       r.n = n;
       r.d = d;
       r.k = k;
+      r.lift = lift;
       r.done = L.done;
       r.color = L.color;
       r.x0 = L.x0 - m;
@@ -263,6 +282,14 @@ export function inkStrength(L) {
   return L._bl ? L._bl.a : 0;
 }
 
+/** Whether line L is left off the backdrop this frame (see the world's `lineLive`), to be drawn with the moving things. */
+export function lineLifted(L) {
+  return L._bl ? L._bl.lift : false;
+}
+
+/** Running totals, for the ?fps display and the tests: frames, full repaints, rectangles and the share of the screen repainted. */
+export const backdropStats = { frames: 0, fulls: 0, rects: 0, share: 0 };
+
 /** Brings the backdrop up to date. Call once per frame, before the moving things are drawn. */
 export function syncBackdrop() {
   const base = world.baseKey ? world.baseKey() : 0;
@@ -272,13 +299,19 @@ export function syncBackdrop() {
   collect();
   const cw = backCtx.canvas.width,
     ch = backCtx.canvas.height;
-  if (!full) {
-    let area = 0;
-    for (let i = 0; i < dirty.length; i += 4) area += (dirty[i + 2] - dirty[i]) * (dirty[i + 3] - dirty[i + 1]);
-    if (area > cw * ch * 0.6) full = true;
+  let area = 0;
+  for (let i = 0; i < dirty.length; i += 4) area += (dirty[i + 2] - dirty[i]) * (dirty[i + 3] - dirty[i + 1]);
+  if (area > cw * ch * 0.6) full = true;
+  backdropStats.frames++;
+  if (full) {
+    backdropStats.fulls++;
+    backdropStats.share += 1;
+    paint(0, 0, cw, ch);
+  } else {
+    backdropStats.rects += dirty.length / 4;
+    backdropStats.share += area / (cw * ch);
+    for (let i = 0; i < dirty.length; i += 4) paint(dirty[i], dirty[i + 1], dirty[i + 2], dirty[i + 3]);
   }
-  if (full) paint(0, 0, cw, ch);
-  else for (let i = 0; i < dirty.length; i += 4) paint(dirty[i], dirty[i + 1], dirty[i + 2], dirty[i + 3]);
   dirty.length = 0;
   full = false;
 }

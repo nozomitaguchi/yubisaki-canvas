@@ -9,10 +9,10 @@ import { lines, lineAlpha } from '../sim/lines.js';
 import { S } from '../sim/splash.js';
 import { E } from '../sim/entities.js';
 import { drawPower, hasPowerDeco } from '../gfx/line-art.js';
-import { syncBackdrop, inkStrength } from '../gfx/backdrop.js';
+import { syncBackdrop, inkStrength, lineLifted } from '../gfx/backdrop.js';
 import { tickSprites } from '../gfx/sprites.js';
 import { tickFigs } from '../gfx/fig.js';
-import { beginCrossings, coverWithInk, movingAlong } from '../gfx/crossings.js';
+import { beginCrossings, coverWithInk, movingAlong, movingInk } from '../gfx/crossings.js';
 import { drawErasers } from '../input/eraser.js';
 
 export let snap = null;
@@ -77,6 +77,11 @@ export function render() {
     if (live) {
       world.drawLine(L, a);
       drawPower(L, a);
+    } else if (lineLifted(L)) {
+      // a line that is changing right now is drawn here; the ink of later lines has to cover it where they cross
+      world.drawLine(L, a);
+      drawPower(L, a);
+      movingInk(L);
     } else {
       // the ink itself is on the backdrop; here it only has to cover the moving decoration of earlier lines
       coverWithInk(L, inkStrength(L));
