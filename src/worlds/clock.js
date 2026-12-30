@@ -209,8 +209,9 @@ export const clockWorld = {
   penIc: 'pencil',
   penLabel: 'せん',
   phys: LAND,
-  // the sky follows the time on the clock
-  baseKey: () => clk.t,
+  // the sky follows the time on the clock, and the clock is nearly all there is to draw: keeping a backdrop would
+  // only add a second layer to put together
+  live: true,
   noBubbles: true,
   bare: true,
   defaultTool: 'none',

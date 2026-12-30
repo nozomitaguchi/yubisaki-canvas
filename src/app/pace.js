@@ -8,7 +8,7 @@
 //  - A new world (or the reset button) starts with little on the screen, so the finer picture gets another try.
 //  - ?sharp (or #sharp) in the address switches all of this off.
 import { setQUALITY } from '../core/screen.js';
-import { flagOn } from '../core/flags.js';
+import { flagOn, whenFlagsChange } from '../core/flags.js';
 import { setCrossings } from '../gfx/crossings.js';
 import { regrain } from './layout.js';
 
@@ -90,16 +90,30 @@ export function makePace(apply) {
         set(level - 1, t);
       }
     },
+    /** Back to the finest picture, with everything that was learned forgotten. */
+    reset(t) {
+      before = 0;
+      holdUntil = 0;
+      fails = 0;
+      retries = 2;
+      retrying = false;
+      if (level > 0) set(0, t);
+    },
   };
 }
 
-// (under ?debug, where tests replay recorded play, it only runs when ?pace asks for it)
-const paceOff = flagOn('sharp') || (flagOn('debug') && !flagOn('pace'));
 const pace = makePace((q) => {
   setQUALITY(q);
   // a device that is struggling also gives up the repair of line crossings, which nobody will miss
   setCrossings(q >= 1);
   regrain();
+});
+// (under ?debug, where tests replay recorded play, it only runs when ?pace asks for it)
+const paceUnwanted = () => flagOn('sharp') || (flagOn('debug') && !flagOn('pace'));
+let paceOff = paceUnwanted();
+whenFlagsChange(() => {
+  paceOff = paceUnwanted();
+  if (paceOff) pace.reset(performance.now());
 });
 /** 0 when the picture is as fine as the screen, 1 or 2 when it has been made coarser. */
 export const paceLevel = () => pace.level;

@@ -3,11 +3,11 @@
 //   · the size of the canvas in pixels (and the quality, when app/pace.js has lowered it)
 //   · how much of the backdrop was repainted per frame
 import { cv } from '../core/canvas.js';
-import { flagOn } from '../core/flags.js';
+import { flagOn, whenFlagsChange } from '../core/flags.js';
 import { backdropStats } from '../gfx/backdrop.js';
 import { paceLevel, PACE_STEPS } from '../app/pace.js';
 
-export const fpsOn = flagOn('fps');
+export let fpsOn = flagOn('fps');
 let fpsEl = null;
 let fpsCount = 0;
 let fpsMs = 0;
@@ -16,6 +16,13 @@ let fpsWork = 0;
 let fpsShownAt = 0;
 let fpsShare = 0;
 let fpsFrames = 0;
+whenFlagsChange(() => {
+  fpsOn = flagOn('fps');
+  if (!fpsOn && fpsEl) {
+    fpsEl.remove();
+    fpsEl = null;
+  }
+});
 
 /** Call once per frame with the frame's time, the time since the last frame and the time this one took to make (ms). */
 export function fpsFrame(t, dt, work) {
@@ -26,6 +33,9 @@ export function fpsFrame(t, dt, work) {
       'font:600 12px/1.5 ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;white-space:pre;pointer-events:none';
     document.body.appendChild(fpsEl);
     fpsShownAt = t;
+    fpsCount = fpsMs = fpsWorst = fpsWork = 0;
+    fpsShare = backdropStats.share;
+    fpsFrames = backdropStats.frames;
   }
   fpsCount++;
   fpsMs += dt;

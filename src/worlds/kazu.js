@@ -522,6 +522,8 @@ export const kazuWorld = {
   penIc: 'pencil',
   penLabel: 'せん',
   phys: { g: 1900, drag: 0.06, ground: true },
+  // beads and numbers are all that is drawn here and they all move: a backdrop would only add a second layer
+  live: true,
   noBubbles: true,
   bare: true,
   defaultTool: 'one',
