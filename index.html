@@ -11487,9 +11487,31 @@ function drawErasers() {
 // Fingers on the canvas: draw, stamp, grab, throw.
 
 const active = new Map();
+// Where the canvas sits in the window. Asking the browser for every finger movement makes it stop and measure the
+// page again and again, so the answer is kept until the window changes (and looked up afresh when a first finger lands).
+let cvBox = null;
+const forgetBox = () => (cvBox = null);
+addEventListener('resize', forgetBox);
+addEventListener('orientationchange', forgetBox);
 function pos(e) {
-  const r = cv.getBoundingClientRect();
+  const r = cvBox || (cvBox = cv.getBoundingClientRect());
   return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+/**
+ * Only one finger carries a thing at a time: the first that drags it has it until it lets go. Without this, two
+ * children pulling at the same animal made it jump from finger to finger, and the first to let go threw it away
+ * from under the other. (The clock's hands went wild the same way.) A finger still on the thing picks it up
+ * as soon as the other one lets go.
+ */
+function carries(a, id) {
+  const ent = a.ent,
+    by = ent._by;
+  if (by !== id && by != null) {
+    const o = active.get(by);
+    if (o && o._has && o.mode === 'grab' && o.ent === ent) return false;
+  }
+  ent._by = id;
+  return (a._has = true);
 }
 function hitTest(p) {
   const list = E.filter((e) => !e.dead && e.hit && !(e.fade > 0.3)).sort((a, b) => b.z - a.z);
@@ -11499,6 +11521,9 @@ function hitTest(p) {
 let wakeTried = false;
 function onDown(e) {
   e.preventDefault();
+  // a finger whose lift was never reported must not leave a half-drawn line or a held animal behind
+  if (active.has(e.pointerId)) endPointer(e);
+  if (!active.size) forgetBox();
   if (e.fake) return onDownAt(e);
   ensureAudio();
   if (!wakeTried) {
@@ -11562,7 +11587,7 @@ function onMove(e) {
         a.moved = true;
         sfx.plip();
       }
-      if (a.moved) a.ent.hold(p);
+      if (a.moved && carries(a, e.pointerId)) a.ent.hold(p);
     } else if (a.mode === 'line') {
       const d = addPt(a.L, p);
       a.acc += d;
@@ -11596,6 +11621,8 @@ function endPointer(e) {
       a.ent.tap(a.start);
       return;
     }
+    if (!a._has) return; // another finger was carrying it the whole time
+    a.ent._by = null;
     const h0 = a.hist[0],
       h1 = a.hist[a.hist.length - 1],
       dtm = Math.max(16, h1.t - h0.t) / 1000;
@@ -11651,6 +11678,11 @@ function endPointer(e) {
 }
 cv.addEventListener('pointerup', endPointer);
 cv.addEventListener('pointercancel', endPointer);
+// Safety nets for a lift that is never reported (it comes after pointerup too, when there is nothing left to end).
+cv.addEventListener('lostpointercapture', endPointer);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) for (const id of [...active.keys()]) endPointer({ pointerId: id });
+});
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
