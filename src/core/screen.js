@@ -8,9 +8,15 @@ export let H = 0;
 export function setH(v) {
   return (H = v);
 }
+/** Canvas pixels per CSS pixel. The screen's own density, capped at 2, times QUALITY. */
 export let DPR = 1;
 export function setDPR(v) {
   return (DPR = v);
+}
+/** 1 normally. Lowered by app/pace.js on a device that cannot keep up, so that there are fewer pixels to draw. */
+export let QUALITY = 1;
+export function setQUALITY(v) {
+  return (QUALITY = v);
 }
 export let GY = 0;
 export function setGY(v) {

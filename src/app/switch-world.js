@@ -13,6 +13,7 @@ import { worldsEl, palEl } from '../ui/dom.js';
 import { numpadEl } from '../ui/numpad.js';
 import { buildTools } from '../ui/tools.js';
 import { measure, rebuildBg } from './layout.js';
+import { paceNewWorld } from './pace.js';
 import { active } from '../input/pointer.js';
 import { startDemo, stopDemo } from '../ui/demo.js';
 
@@ -42,6 +43,7 @@ export function switchWorld(id) {
   wind.x = 0;
   setGridDirty(true);
   setBubT(3);
+  paceNewWorld();
   measure();
   rebuildBg();
   setSeeding(true);

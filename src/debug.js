@@ -19,6 +19,9 @@ import { eraseSnd } from './input/eraser.js';
 import { active } from './input/pointer.js';
 import { demo, demoAt, demoEnd, lastUser, userTouched } from './ui/demo.js';
 import { backdropStats } from './gfx/backdrop.js';
+import { makePace, paceLevel } from './app/pace.js';
+import { setQUALITY } from './core/screen.js';
+import { regrain } from './app/layout.js';
 
 if (/[?&]debug\b/.test(location.search)) {
   window.__dbg = {
@@ -76,5 +79,11 @@ if (/[?&]debug\b/.test(location.search)) {
     },
     userTouched,
     backdropStats,
+    makePace,
+    paceLevel,
+    setQuality(q) {
+      setQUALITY(q);
+      regrain();
+    },
   };
 }

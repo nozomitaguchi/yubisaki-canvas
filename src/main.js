@@ -52,10 +52,12 @@ import './ui/numpad.js';
 import './ui/tabs.js';
 import './ui/tools.js';
 import './app/layout.js';
+import './app/pace.js';
 import './app/switch-world.js';
 import './input/eraser.js';
 import './input/pointer.js';
 import './app/render.js';
+import './ui/fps.js';
 import './ui/system.js';
 import './ui/demo.js';
 import './ui/drawer.js';
@@ -74,13 +76,20 @@ import { measure, resize, rebuildBg } from './app/layout.js';
 import { render } from './app/render.js';
 import { startDemo } from './ui/demo.js';
 import { update } from './app/update.js';
+import { paceFrame } from './app/pace.js';
+import { fpsOn, fpsFrame } from './ui/fps.js';
 
 let last = performance.now();
 function frame(t) {
-  const dt = Math.min(0.05, (t - last) / 1000);
+  const gap = t - last,
+    dt = Math.min(0.05, gap / 1000);
   last = t;
+  // before anything is drawn: changing the canvas size wipes the canvases
+  paceFrame(t, gap);
+  const began = fpsOn ? performance.now() : 0;
   update(dt);
   render();
+  if (fpsOn) fpsFrame(t, gap, performance.now() - began);
   requestAnimationFrame(frame);
 }
 loadDrawings();
