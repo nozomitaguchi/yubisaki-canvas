@@ -1,12 +1,13 @@
 // Changing to another world.
-import { setWorldId, setWorld, world, assignTool, setSeeding } from '../core/state.js';
+import { namedInAddress } from '../core/flags.js';
+import { setWorldId, setWorld, world, worldId, assignTool, setSeeding } from '../core/state.js';
 import { P } from '../sim/particles.js';
 import { setLines, setGridDirty } from '../sim/lines.js';
 import { wind, setPlanets } from '../sim/physics.js';
 import { setS } from '../sim/splash.js';
 import { setE } from '../sim/entities.js';
 import { setBubT } from '../sim/party.js';
-import { WORLDS } from '../worlds/index.js';
+import { WORLDS, WORLD_ORDER } from '../worlds/index.js';
 import { markPermanent } from '../sim/lifetime.js';
 import { spawnSavedDoodles } from './drawings.js';
 import { worldsEl, palEl } from '../ui/dom.js';
@@ -17,6 +18,23 @@ import { paceNewWorld } from './pace.js';
 import { active } from '../input/pointer.js';
 import { startDemo, stopDemo } from '../ui/demo.js';
 
+// The address names the world on show (#sea), so passing the address on opens the same world.
+// Switches that stand next to it in the #part (#sea-fps) stay where they are.
+function showInAddress(id) {
+  const others = location.hash
+    .slice(1)
+    .split(/[-&]/)
+    .filter((word) => word && !WORLDS[word.toLowerCase()]);
+  try {
+    history.replaceState(history.state, '', '#' + [id, ...others].join('-'));
+  } catch (e) {}
+}
+// The #part was typed over, or a link to another world was followed, while the page is open.
+addEventListener('hashchange', () => {
+  const id = namedInAddress(WORLD_ORDER);
+  if (id && id !== worldId) switchWorld(id);
+});
+
 export function switchWorld(id) {
   stopDemo();
   setWorldId(id);
@@ -24,6 +42,7 @@ export function switchWorld(id) {
   try {
     localStorage.setItem('yubisaki-world', id);
   } catch (e) {}
+  showInAddress(id);
   [...worldsEl.children].forEach((b) => b.setAttribute('aria-selected', b.id === 'w-' + id));
   const sel = document.getElementById('w-' + id);
   if (sel && sel.scrollIntoView)

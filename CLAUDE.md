@@ -5,6 +5,7 @@
 ## 直し方
 
 - 直すのは `src/` と `dev.html`。`index.html` は `node tools/build.mjs` が作るファイルなので、手で編集しない。
+- 検索や共有のためのタグは `dev.html` の `<head>` にある。共有画像 `ogp.jpg` と `favicon.ico` の作り方は README の「アイコンと共有画像」。
 - `src/` を直したら `node tools/build.mjs` で `index.html` を作り直し、同じコミットに入れる。
 - `main` に push すると、GitHub Pages にそのまま公開される。
 - ビルドは全モジュールを1つのスコープにまとめる。モジュールのトップレベルの名前がファイルをまたいで重なると、ビルドが失敗する。
@@ -14,6 +15,7 @@
 
 - 画面に文字は出さない。出すのは数字と記号だけ。
 - README とコミットメッセージは日本語、コードのコメントは英語。
+- 世界の id はアドレスにも使う（`#sea` でうみが開く。`src/core/flags.js`、`src/app/switch-world.js`）。世界を足すときは、id を `fps` などのスイッチの名前と重ならないようにし、README の表にも足す。
 - 乱数は `core/util.js` の `rand` と `pick` を使う。描画（`world.fx` や線の飾り）も同じ乱数の列から引いているので、何を何回描くかを変えると遊びの進み方も変わる。
 
 ## 描画のしくみ

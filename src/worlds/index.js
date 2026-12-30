@@ -1,4 +1,5 @@
 // All worlds, in tab order.
+import { namedInAddress } from '../core/flags.js';
 import { setWorldId, worldId, setWorld, world, assignTool } from '../core/state.js';
 import { zooWorld } from './zoo.js';
 import { dinoWorld } from './dino.js';
@@ -38,5 +39,8 @@ try {
   const s = localStorage.getItem('yubisaki-world');
   if (s && WORLDS[s]) setWorldId(s);
 } catch (e) {}
+// An address that names a world (#sea) opens that one, whichever was open last time.
+const askedWorld = namedInAddress(WORLD_ORDER);
+if (askedWorld) setWorldId(askedWorld);
 setWorld(WORLDS[worldId]);
 assignTool(world.defaultTool || 'pen');

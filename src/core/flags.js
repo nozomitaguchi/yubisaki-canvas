@@ -6,3 +6,11 @@
 export const flagOn = (name) => new RegExp('[?&#-]' + name + '(?![a-z0-9])').test((location.search + location.hash).toLowerCase());
 /** Calls `fn` whenever the #part of the address changes. */
 export const whenFlagsChange = (fn) => addEventListener('hashchange', fn);
+
+// The address can also name the world to open:  #sea   with switches:  #sea-fps  or  ?sea&fps
+// The world on show is kept in the #part (app/switch-world.js), so that is looked at first.
+/** The first of `names` that stands in the address as a word of its own, or null. */
+export const namedInAddress = (names) => {
+  const words = [...location.hash.slice(1).split(/[-&]/), ...location.search.slice(1).split('&')];
+  return words.map((word) => word.toLowerCase()).find((word) => names.includes(word)) || null;
+};
