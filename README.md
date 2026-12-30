@@ -107,4 +107,6 @@ node tools/build.mjs
 
 2つのスクリプトは Playwright と Chrome を使います（`PLAYWRIGHT_FROM` に Playwright を入れてあるフォルダ、`CHROME_PATH` に Chrome の場所を指定できます）。`ogp.jpg` を作り直したら、`dev.html` の `og:image` と `twitter:image` に付いている `?v=` も変えて、`node tools/build.mjs` を実行します。
 
+`ogp.png` は前の共有画像です。いまは使っていませんが、前に貼られたリンクが読みに来るので、消さずに残しています。
+
 検索や共有のためのタグ（タイトル、説明、`og:*`、構造化データ）は `dev.html` の `<head>` にあります。`sitemap.xml` は、ポートフォリオ側（`nozomitaguchi.github.io` リポジトリ）の `robots.txt` から参照しています。`404.html` は、ページのないアドレスを開いた人をキャンバスに送ります。
